@@ -54,3 +54,4 @@ code.step-text { display: block; font: 11px/1.45 ui-monospace, SFMono-Regular, M
   .activity-summary { margin-left: 0; }
 }
 button[aria-busy="true"] { opacity: .6; cursor: progress; }
+.form-foot{display:flex;align-items:center;gap:12px;margin-top:9px;flex-wrap:wrap}.text-form .speak-toggle{display:inline-flex;align-items:center;gap:7px;margin:0;font-size:12px;font-weight:600;color:#31465e;cursor:pointer}.speak-toggle input{flex:none;width:15px;height:15px;margin:0;padding:0;accent-color:#087d78}

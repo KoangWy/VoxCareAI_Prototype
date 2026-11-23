@@ -1,0 +1,33 @@
+# Secrets and local configuration never enter the image or the build context.
+.env
+.env.*
+deploy/.env.production
+backups/
+
+# Local state, caches and tooling
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+node_modules
+data
+models
+*.log
+observed-results*.jsonl
+
+# Not needed at runtime
+tests
+evaluation
+patches
+scripts
+deploy
+docs/*
+!docs/policies
+!docs/policy
+.editorconfig
+.claude

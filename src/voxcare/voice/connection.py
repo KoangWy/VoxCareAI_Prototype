@@ -18,16 +18,29 @@ import os
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from ..config import ConfigError, config_error_code, load_turn_settings, turn_mode_from_env
+from ..domain import copy
+from ..locales import default_locale
 from ..observability.otel import tracer
-from ..providers import ProviderUnavailable, asr_connection_from_env, provider_status, tts_from_env
+from ..providers import (
+    LanguageDetectingAsr,
+    ProviderUnavailable,
+    asr_connection_from_env,
+    call_speech_locales,
+    provider_status,
+    tts_from_env,
+)
 from ..security.tokens import InvalidToken
+from ..session.speech import speakable
 from ..turns import TurnInput
 from . import protocol as vm
 from .asr_events import handle_asr_events
-from .dispatch import dispatch_turn
+from .dispatch import dispatch_turn, speak_line
 from .evaluate import cancel_evaluations, evaluate_current_turn, schedule_after_quiet
-from .state import VoiceState
+from .state import VoiceState, monotonic_ms
 from .turn_control import cancel_all_deadlines, send_turn_control
+
+# Room for network delay and the room's reverberation after the assistant's last sample has played.
+ECHO_TAIL_MS = 600
 
 logger = logging.getLogger("voxcare.voice")
 
@@ -126,14 +139,33 @@ class VoiceConnection:
         cancel_all_deadlines(state)
         for task in tuple(state.response_tasks | state.evaluation_tasks):
             task.cancel()
-        if state.asr is not None:
-            with contextlib.suppress(Exception):
-                await state.asr.close()
-            state.asr = None
-        if state.asr_task is not None:
-            state.asr_task.cancel()
-            await asyncio.gather(state.asr_task, return_exceptions=True)
-            state.asr_task = None
+        # Cancel before the first await: the teardown itself may be cancelled (client gone, server shutdown), and a
+        # task left running after that would never end.
+        asr, state.asr = state.asr, None
+        asr_task, state.asr_task = state.asr_task, None
+        if asr_task is not None:
+            asr_task.cancel()
+        try:
+            if asr is not None:
+                with contextlib.suppress(Exception):
+                    await asr.close()
+        finally:
+            if asr_task is not None:
+                await asyncio.gather(asr_task, return_exceptions=True)
+
+    async def _run_asr_events(self, asr) -> None:  # type: ignore[no-untyped-def]
+        await handle_asr_events(self.boundary, self.send_json, self.session_id, self.state, asr, self.evaluate)
+        if self.state.asr is asr:
+            # The recognizer ended on its own (the provider closed the stream), not through close(): the call is deaf
+            # from here. End the socket with a retryable code so the client reconnects with a fresh start.
+            await self._end_for_dead_asr("stream ended")
+
+    async def _end_for_dead_asr(self, why: str) -> None:
+        logger.warning("speech recognition lost; closing the voice socket for a reconnect", extra={"reason": why})
+        with contextlib.suppress(Exception):
+            await self.boundary.record_observation(self.session_id, "asr_stream_lost", reason=why)
+        with contextlib.suppress(Exception):
+            await self.websocket.close(code=1011, reason="speech recognition stream ended")
 
     # -- control messages --
 
@@ -154,8 +186,27 @@ class VoiceConnection:
             state.client_clock = {"name": clock["name"], "resolution_ms": clock.get("resolution_ms")}
             await self.boundary.record_observation(self.session_id, "client_clock", clock=state.client_clock)
         if state.asr is None:
+            # No language menu on a call-centre line: with speech for both languages the caller's first words
+            # pick the language (LanguageDetectingAsr), and the other recognizer keeps listening so the call can
+            # follow a caller who changes language (or opened with a word of the other one, such as "hello").
+            # A call whose language is already known starts in it. Only VOXCARE_CALL_LOCALE fixes one recognizer.
+            locked = await self.boundary.get_locale(self.session_id)
+            # the language of the caller's number: the opening's voice, and the language an unclear first
+            # utterance falls back to (the caller's clear words still decide)
+            hint = await self.boundary.get_locale_hint(self.session_id)
+            fallback = hint or default_locale()
+            locales = call_speech_locales()
             try:
-                asr = asr_connection_from_env()
+                if len(locales) == 1:
+                    asr = asr_connection_from_env(locales[0])
+                else:
+                    asr = LanguageDetectingAsr(
+                        {locale: asr_connection_from_env(locale) for locale in locales},
+                        on_locale=self._on_locale_detected,
+                        default_locale=fallback,
+                        follow_language=True,
+                        initial_locale=locked,
+                    )
                 await asr.connect()
             except ProviderUnavailable as exc:
                 await self.send_json(
@@ -174,19 +225,59 @@ class VoiceConnection:
                 )
                 return False
             state.asr = asr
-            try:
-                state.tts = tts_from_env()
-            except ProviderUnavailable:
-                state.tts = None
-            else:
-                self._spawn_response(self._warm_tts(state.tts))
-            state.asr_task = asyncio.create_task(
-                handle_asr_events(self.boundary, self.send_json, self.session_id, state, asr, self.evaluate)
-            )
+            if len(locales) == 1 and locked is None:
+                await self.boundary.set_locale(self.session_id, locales[0], source="config")
+            state.tts_by_locale = {}
+            for locale in locales:
+                try:
+                    state.tts_by_locale[locale] = tts_from_env(locale)
+                except ProviderUnavailable:
+                    continue
+                self._spawn_response(self._warm_tts(state.tts_by_locale[locale]))
+            first = locked if locked in state.tts_by_locale else locales[0] if len(locales) == 1 else fallback
+            state.tts = state.tts_by_locale.get(first) or next(iter(state.tts_by_locale.values()), None)
+            state.asr_task = asyncio.create_task(self._run_asr_events(asr))
+        locale = await self.boundary.get_locale(self.session_id)
         await self.send_json(
-            {"type": vm.SERVER_VOICE_STARTED, "provider": provider_status()["asr"].name, "locale": "en-US"}
+            {
+                "type": vm.SERVER_VOICE_STARTED,
+                "provider": provider_status()["asr"].name,
+                "locale": locale or "auto",
+                "locales": list(state.tts_by_locale) or [locale or default_locale()],
+            }
         )
+        if state.tts is not None and os.getenv("VOXCARE_VOICE_GREETING", "on").strip().lower() != "off":
+            greeting = await self.boundary.take_greeting(self.session_id)
+            if greeting:  # the first time the microphone opens: the assistant says it is automated (report §4.1.4)
+                # Undecided call: the opening in the caller's number's language, else English (copy.greeting_lines).
+                hint = await self.boundary.get_locale_hint(self.session_id)
+                segments = [
+                    (state.tts_by_locale.get(line_locale, state.tts), speakable(text, line_locale))
+                    for line_locale, text in copy.greeting_lines(locale, hint)
+                    if line_locale in state.tts_by_locale or locale is not None
+                ]
+                self._spawn_response(
+                    speak_line(
+                        self.boundary,
+                        self.send_json,
+                        self.send_binary,
+                        self.session_id,
+                        state,
+                        "greeting",
+                        " ".join(text for _, text in segments) or greeting,
+                        segments=segments or None,
+                    )
+                )
         return True
+
+    async def _on_locale_detected(self, locale: str, evidence: bool) -> None:
+        """The caller's words decided (or changed) the call language: switch the voice and tell the client."""
+        state = self.state
+        state.tts = state.tts_by_locale.get(locale, state.tts)
+        previous = await self.boundary.get_locale(self.session_id)
+        source = "switch" if previous and previous != locale else "speech" if evidence else "default"
+        await self.boundary.set_locale(self.session_id, locale, source=source)
+        await self.send_json({"type": vm.SERVER_LANGUAGE_DETECTED, "locale": locale, "source": source})
 
     async def _warm_tts(self, tts) -> None:  # type: ignore[no-untyped-def]
         warm = getattr(tts, "warm", None)
@@ -220,7 +311,11 @@ class VoiceConnection:
                 agent_speaking=True,
             )
         else:
-            was_speaking = bool(state.assistant_speech_text) or control.get("agent_speaking") is True
+            # The reply text outlives its audio (kept for a semantic judgment), so it alone does not mean the caller
+            # cut in: a reply that finished playing before this onset was heard out, not interrupted.
+            audible_until = state.playback_until_ms + ECHO_TAIL_MS
+            still_audible = bool(state.assistant_speech_text) and monotonic_ms() < audible_until
+            was_speaking = still_audible or control.get("agent_speaking") is True
             state.response_generation += 1
             for task in tuple(state.response_tasks):
                 task.cancel()
@@ -230,12 +325,36 @@ class VoiceConnection:
             state.asr_final = False
             if was_speaking:  # barge-in (guide §10.3): stale epoch out, paused topic for the resume question
                 await self.boundary.note_barge_in(self.session_id, interrupted_epoch=control.get("interrupted_epoch"))
+        carried = ""
         if state.turn_completed:
-            # The previous turn is done; this onset opens a fresh one.
+            # The previous turn is done; this onset opens a fresh one. Words
+            # whose reply this onset just cancelled are kept at its start: the
+            # caller only paused, so the question is not lost.
             state.reset_turn_buffers(new_turn_id=True)
-            await self.boundary.set_live_transcript(self.session_id, "")
+            carried = state.carry_unanswered() if not held else ""
+            await self.boundary.set_live_transcript(self.session_id, carried)
         state.transcript_version += 1
         state.mark_speaking()
+        if carried:
+            await self.boundary.record_observation(
+                self.session_id,
+                "unanswered_turn_carried",
+                turn_id=state.current_turn_id,
+                transcript_version=state.transcript_version,
+                character_count=len(carried),
+            )
+            await self.send_json(
+                {
+                    "type": vm.SERVER_TRANSCRIPT_PARTIAL,
+                    "session_id": self.session_id,
+                    "turn_id": state.current_turn_id,
+                    "transcript_version": state.transcript_version,
+                    "sequence": None,
+                    "text": carried,
+                    "is_final": True,
+                    "speech_final": False,
+                }
+            )
         current = await self.boundary.get_session(self.session_id)
         controller = await self.boundary.get_turn_controller(self.session_id)
         if current is not None and controller is not None:
@@ -286,6 +405,14 @@ class VoiceConnection:
             silence_ms=silence,
             client_clock=state.client_clock,
         )
+        if state.asr is not None and (state.interim_segment or not state.asr_final):
+            # The caller stopped: ask the recognizer for its reading now. A turn commits on a final AND the quiet,
+            # and an offline recognizer may not endpoint on its own in a noisy room (or, on an undecided call,
+            # before both languages have been heard). A recognizer with nothing pending emits nothing.
+            try:
+                await state.asr.finalize()
+            except Exception as exc:
+                logger.warning("ASR finalize on quiet failed", extra={"error_type": type(exc).__name__})
         schedule_after_quiet(state, self.evaluate)
 
     async def on_recovery_action(self, kind: str, control: dict) -> None:  # type: ignore[type-arg]
@@ -316,6 +443,7 @@ class VoiceConnection:
             await self._send_control(decision)
         if kind == vm.CLIENT_MANUAL_FINISH:
             state.turn_completed = True
+            state.unanswered_text = state.transcript
             cancel_evaluations(state)
             self._spawn_response(
                 dispatch_turn(
@@ -335,6 +463,7 @@ class VoiceConnection:
             state.response_generation += 1
             cancel_evaluations(state)
             state.reset_turn_buffers(new_turn_id=False)
+            state.unanswered_text = ""
             state.transcript_version += 1
             state.mark_speaking()
             state.pending_recovery = False
@@ -468,7 +597,21 @@ class VoiceConnection:
             with contextlib.suppress(Exception):
                 await self.websocket.close(code=1008, reason="session audio budget exceeded")
             return False
-        await state.asr.send_audio(frame)
+        if state.barge_in == "off" and monotonic_ms() < state.playback_until_ms + ECHO_TAIL_MS:
+            # Half-duplex line: while the caller is still hearing the assistant, the microphone carries the
+            # assistant's own voice back. It must never reach the recognizer: it would be transcribed as the
+            # caller's words and, on an undecided call, vote for the wrong language. A caller onset retires the
+            # audio (and with it this gate), so the caller can still cut in.
+            state.echo_frames_dropped += 1
+            return True
+        try:
+            await state.asr.send_audio(frame)
+        except Exception as exc:  # the recognizer's stream is gone (provider closed it, network): reconnect
+            await self.send_json(
+                {"type": vm.SERVER_PROVIDER_UNAVAILABLE, "provider": "asr", "error": "ASR_STREAM_FAILED"}
+            )
+            await self._end_for_dead_asr(f"send failed: {type(exc).__name__}")
+            return False
         return True
 
     async def dispatch(self, control: dict) -> bool:  # type: ignore[type-arg]

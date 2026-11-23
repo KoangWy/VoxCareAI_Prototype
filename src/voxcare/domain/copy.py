@@ -8,7 +8,10 @@ import from this module only, so a spoken line has exactly one definition.
 
 from __future__ import annotations
 
+import sys
+import types
 from datetime import date
+from typing import Any
 
 # --- lookup_order_details (D§4.2, guide §7.1) --------------------------------------------
 ORDER_INVALID_INPUT = "Could you please tell me your order code?"
@@ -109,6 +112,20 @@ def order_status_line(order_code: str, status: str, items: list[str], total_vnd:
     return line + f" Total: {vnd(total_vnd)}."
 
 
+_PAYMENT_PHRASES = {
+    "PAID": "has been paid in full",
+    "UNPAID": "has not been paid yet",
+    "REFUND_PENDING": "has a refund in progress",
+    "REFUNDED": "has been refunded",
+}
+
+
+def payment_status_line(order_code: str, payment_status: str) -> str:
+    """The payment status of an order, when the caller asks about it. implementation choice."""
+    phrase = _PAYMENT_PHRASES.get(payment_status, f"has payment status {payment_status.lower()}")
+    return f"Order {order_code} {phrase}."
+
+
 def purchase_history_line(entries: list[tuple[str, str, date | None]], *, also: bool) -> str:
     """Scenario 1: "Your account also shows ORD-1003, delivered on October 2."."""
     parts = []
@@ -141,6 +158,8 @@ POLICY_CATEGORY_NAMES = {  # implementation choice: "According to VoxCom Warrant
     "INSTALLATION": "Installation Policy",
     "WARRANTY": "Warranty Policy",
     "RETURNS": "Return Policy",
+    "ORDERS": "Order Policy",
+    "SUPPORT": "Customer Support Policy",
 }
 # Rule 5 (guide §8.2): return/exchange eligibility is always conditional on technician certification.
 POLICY_TECHNICIAN_CONDITION = (  # implementation choice, wording after Scenario 4
@@ -185,19 +204,97 @@ def out_of_stock(sku: str) -> str:
     return f"{sku} is out of stock today."
 
 
-def catalog_results_line(results: list[tuple[str, str, int, str]]) -> str:
-    """search_catalog success: (short name, sku, price, availability). implementation choice."""
+def catalog_results_line(results: list[tuple[str, str, int, str]], *, say_stock: bool = False) -> str:
+    """search_catalog success: (short name, sku, price, availability). implementation choice.
+
+    ``say_stock``: the caller asked whether it is in stock, so an in-stock model says so as well."""
+    stock = {"in_stock": ", in stock" if say_stock else "", "low_stock": ", only a few left"}
     parts = [
-        f"{name} ({sku}) at {vnd(price)}" + ("" if availability == "in_stock" else ", out of stock today")
+        f"{name} ({sku}) at {vnd(price)}" + stock.get(availability, ", out of stock today")
         for name, sku, price, availability in results
     ]
     noun = "model" if len(parts) == 1 else "models"
     return f"I found {len(parts)} {noun}: {_join(parts)}."
 
 
+def product_label(name: str) -> str:
+    """A catalogue product's name in a reply: the English catalogue name (a Vietnamese call uses the storefront's
+    Vietnamese name, copy_vi.product_label)."""
+    return name
+
+
+def with_color(label: str, color: str | None) -> str:
+    """A colour variant of a model whose name it shares ("Samsung 340L Inverter refrigerator, silver")."""
+    return f"{label}, {color.lower()}" if color else label
+
+
+def product_voice_label(name: str, short: str) -> str:
+    """How the voice names a product in a list: the short label ("Samsung 55")."""
+    return short
+
+
 def comparison_line(prices: list[tuple[str, int]]) -> str:
-    """Scenario 7: "Samsung 55: 11,490,000 VND. LG 55: 18,990,000 VND."."""
+    """Scenario 7: "Samsung 55: 11,490,000 VND. LG 55: 23,690,000 VND."."""
     return " ".join(f"{label}: {vnd(price)}." for label, price in prices)
+
+
+_INVERTER_KEYS = ("inverter", "inverter_compressor", "inverter_motor")
+
+
+def _spec_phrases(attributes: dict[str, Any]) -> list[str]:
+    """The recorded attributes in words; an attribute without a phrasing here is left out, never guessed."""
+    a = attributes
+    out: list[str] = []
+    if a.get("screen_size_in"):
+        out.append(f"{a['screen_size_in']}-inch")
+    for key in ("resolution", "panel_type"):
+        if a.get(key):
+            out.append(str(a[key]))
+    if a.get("refresh_rate_hz"):
+        out.append(f"{a['refresh_rate_hz']} Hz")
+    if a.get("hdr"):
+        out.append(str(a["hdr"]))
+    if a.get("smart_platform"):
+        out.append(f"{a['smart_platform']} smart platform")
+    if a.get("channels"):
+        out.append(f"{a['channels']} channels")
+    if a.get("capacity_hp"):
+        out.append(f"{a['capacity_hp']:g} HP")
+    if a.get("cooling_btu"):
+        out.append(f"{a['cooling_btu']:,} BTU")
+    if a.get("capacity_l"):
+        out.append(f"{a['capacity_l']:g} litres")
+    if a.get("capacity_kg"):
+        out.append(f"{a['capacity_kg']:g} kg")
+    for key in ("load_type", "door_type"):
+        if a.get(key):
+            out.append(str(a[key]).lower())
+    if any(a.get(key) is True for key in _INVERTER_KEYS):
+        out.append("inverter")
+    if a.get("max_spin_rpm"):
+        out.append(f"{a['max_spin_rpm']:,} rpm spin")
+    if a.get("output_w"):
+        out.append(f"{a['output_w']} W output")
+    if a.get("power_w"):
+        out.append(f"{a['power_w']:,} W")
+    if a.get("energy_rating"):
+        out.append(f"{a['energy_rating']} energy rating")
+    if a.get("air_purifier"):
+        out.append(f"{a['air_purifier']} air filter")
+    if a.get("room_size_m2"):
+        out.append(f"for rooms {a['room_size_m2']} square metres")
+    if a.get("grill") is True:
+        out.append("grill")
+    if a.get("steam") is True:
+        out.append("steam wash")
+    return out
+
+
+def product_details_line(label: str, sku: str, price: int, attributes: dict[str, Any]) -> str:
+    """ "Tell me more about them" after a list (scenario review 2026-11-20): the recorded attributes of each model."""
+    specs = _spec_phrases(attributes)
+    head = f"{label} ({sku}), {vnd(price)}"
+    return f"{head}: {', '.join(specs)}." if specs else f"{head}."
 
 
 # --- apply_voucher (D§4.6, D§9.2.2, guide §7.6) -------------------------------------------
@@ -265,29 +362,38 @@ RMA_STATUS_HANDOFF = (  # implementation choice (UC-17 has no read tool in Phase
     "I cannot read repair ticket status in this demo. I have recorded a request so a representative can check it."
 )
 
-# --- open policy decisions (D§8.4, guide §13.4): the only permitted answer on the topic ----
-OPD_01_RETURN_FREIGHT = (
-    "For voluntary returns, return shipping conditions are evaluated by store support based on item condition "
-    "upon inspection."
+# --- policy decisions OPD-01..06 (D§8.4, guide §13.4), decided in policy table 3.0 on 22 November 2026 ------
+# Each topic is answered with this fixed line, written from the clause named beside it.
+OPD_01_RETURN_FREIGHT = (  # Clause 4.2
+    "A change-of-mind return is accepted within 15 days of delivery if the item has not been installed or "
+    "activated and comes back complete with its box, accessories and gifts. The fee is 10% of the invoice price "
+    "with the seal intact, or 20% if the box was opened, and you pay the collection fee or bring the item to a "
+    "VoxCom warehouse. If the item is defective or we sent the wrong one, VoxCom pays the return shipping."
 )
-OPD_02_REFUND_TURNAROUND = (
-    "Once cancellation is processed, your refund will be returned via your original payment method in accordance "
-    "with your card issuer or bank processing schedule."
+OPD_02_REFUND_TURNAROUND = (  # Clause 4.4
+    "VoxCom issues your refund within 3 working days, always to your original payment method. As a guide, it then "
+    "takes 3 to 7 working days for VNPAY QR, 5 to 10 for a domestic ATM card and 7 to 15 for an international "
+    "card; your bank sets the actual time. For a cash on delivery order, we transfer the money within 3 to 5 "
+    "working days after you give us a bank account in the orderer's name."
 )
-OPD_03_CANCEL_SHIPPED = (
-    "Your order has already been dispatched to the carrier. I have recorded your cancellation request; please "
-    "politely decline receipt when the courier calls."
+OPD_03_CANCEL_SHIPPED = (  # Clause 5.3; owner decision 2026-11-20
+    "Your order has already been shipped, so it can no longer be cancelled. You can refuse it at delivery: a cash "
+    "on delivery order costs you nothing, and a prepaid order gets a refund once the item is back and checked. After "
+    "delivery, you can ask for a return under our return policy."
 )
-OPD_04_NOTE = (  # design note, not a spoken line
-    "The prototype uses the simulated session_customer_id scope. Production needs an OTP challenge."
+OPD_04_NOTE = (  # design note, not a spoken line (Clause 6.1)
+    "The prototype uses the simulated session_customer_id scope. Production sends a 6-digit SMS OTP (Clause 6.1)."
 )
-OPD_05_COSMETIC = (
-    "I will note this cosmetic report for our warranty team. A specialist will review photos of the packaging to "
-    "confirm replacement eligibility."
+OPD_05_COSMETIC = (  # Clause 1.4
+    "Sorry about the damage. If you find it at delivery or before installation, you can refuse the item or get a "
+    "free replacement. Otherwise, report it within 48 hours of delivery with photos of the box and the product: if "
+    "it is confirmed as transit damage, you get a 1-for-1 exchange, or keep the item with a 5% voucher, up to "
+    "500,000 VND."
 )
-OPD_06_BEYOND_30KM = (
-    "Deliveries beyond 30 km are fulfilled via our third-party logistics partners and require specialized regional "
-    "freight scheduling."
+OPD_06_BEYOND_30KM = (  # Clauses 1.1 and 1.3
+    "Standard delivery covers up to 30 km from our warehouse. Beyond 30 km, we quote the regional freight fee "
+    "before confirming the order, you can cancel free of charge if you do not accept it, and delivery takes 2 to 6 "
+    "working days."
 )
 
 # --- guarded writes (D§6, guide §11, Scenarios 6, 11-16) -----------------------------------
@@ -406,8 +512,8 @@ VOUCHER_LIST_UNAVAILABLE = (
 
 
 POLICY_TOPICS = (
-    "VoxCom's demo policies cover delivery fees, installation, warranty, and returns or exchanges. "
-    "Which one would you like to know about?"
+    "VoxCom's demo policies cover delivery, installation, warranty, returns and refunds, orders and cancellations, "
+    "and privacy and support. Which one would you like to know about?"
 )
 
 
@@ -419,6 +525,142 @@ _SYMPTOM_EXAMPLES = {  # implementation choice: examples that fit the product (l
 }
 
 
+# Opening line of every session. Report §4.1.4 (transparency): the assistant says it is automated at the start of
+# the call. Implementation choice; wording kept short for voice.
+GREETING = (
+    "Hello, this is VoxCare, VoxCom's automated voice assistant. "
+    "I can help with orders, deliveries, products and policies. How can I help you today?"
+)
+GREETING_TURN_ID = "greeting"
+GREETING_VI = (
+    "Xin chào, đây là VoxCare, trợ lý giọng nói tự động của VoxCom. "
+    "Tôi có thể hỗ trợ về đơn hàng, giao hàng, sản phẩm và chính sách. Anh chị cần hỗ trợ gì ạ?"
+)
+# A call centre has no language menu. While the caller's language is undecided the opening is said in English only
+# (one language, no second "how to switch" line): the caller answers in their own language and the call follows.
+# Owner decision 2026-11-18, after a bilingual opening sounded odd and its echo confused language detection.
+UNDECIDED_GREETING_LOCALE = "en-US"
+
+
+def greeting_lines(locale: str | None, hint: str | None = None) -> list[tuple[str, str]]:
+    """The opening as (language, line) pairs: the call's language once decided; while undecided, the language the
+    caller's number suggests (``hint``, :func:`voxcare.locales.caller_number_locale`), else English."""
+    texts = {"en-US": GREETING, "vi-VN": GREETING_VI}
+    for candidate in (locale, hint):
+        if candidate in texts:
+            return [(candidate, texts[candidate])]
+    return [(UNDECIDED_GREETING_LOCALE, texts[UNDECIDED_GREETING_LOCALE])]
+
+
+def greeting_for(locale: str | None, hint: str | None = None) -> str:
+    return " ".join(text for _, text in greeting_lines(locale, hint))
+
+
+def repair_symptom_again(product: str) -> str:
+    """Implementation choice: the caller restated that the product has a problem without saying what it is."""
+    return f"I understand, something is wrong with your {product}. What exactly is it doing, or not doing?"
+
+
+def repair_symptom_retry(product: str) -> str:
+    """Implementation choice: the symptom question asked again after input that is not an answer."""
+    return f"Sorry, I didn't quite catch that. In a few words, what is your {product} doing?"
+
+
+REPAIR_NO_DETAIL = (  # implementation choice: the caller cannot describe the fault
+    "That's okay. I can record a request for a technician to take a look at it. Would you like me to do that?"
+)
+
+
+PURCHASE_WHICH_MODEL = "Which model would you like to order?"
+PURCHASE_WHAT = (  # implementation choice (scenario review 2026-11-20)
+    "What would you like to buy? For example a TV, a fridge, a washing machine, an air conditioner or a kitchen "
+    "appliance. I can read you the models and prices."
+)
+
+
+def purchase_handoff(ticket: str, product: str | None) -> str:
+    """Purchase requests go to staff (supervisor feedback 2026-09-21/28: the assistant never places an order).
+
+    Implementation choice; the design's §12 handoff line names a representative, this one names the order.
+    """
+    what = f"your request to buy {product}" if product else "your request to place an order"
+    return (
+        "Orders are placed by VoxCom staff, not by this assistant. "
+        f"I have recorded {what} under reference ticket {ticket}. "
+        "A VoxCom sales specialist will contact you by phone or SMS during business hours to complete the order. "
+        "You can also order directly on the VoxCom web storefront."
+    )
+
+
+def repair_fault_offer(product: str, phrase: str, fault: str) -> str:
+    """A described fault the phone diagnosis does not cover (log SES-b084bbd8): say what was understood, then offer a
+    technician request instead of asking the caller to describe it again (implementation choice)."""
+    about = phrase.format(product=product)
+    line = (
+        f"I'm sorry about {about}. That needs a technician to check it, I can't fix it over the phone. "
+        "Would you like me to record a technician request with these details?"
+    )
+    if fault == "LEAK":
+        line = line.replace(
+            "over the phone. ", "over the phone. If water is still coming out, turning off the tap to it will help. "
+        )
+    return line
+
+
+def technician_handoff(ticket: str, product: str | None, about: str | None) -> str:
+    """The handoff line after a technician request was accepted (the §12 line names a representative)."""
+    what = f"for {about}" if about else (f"for your {product}" if product else "")
+    return (
+        f"I have recorded a technician request {what} under reference ticket {ticket}, with the details you gave me, "
+        "so you won't need to repeat them. A VoxCom support specialist will contact you by phone or SMS during "
+        "business hours about the next step. Is there anything else I can help with?"
+    ).replace("request  under", "request under")
+
+
+def offer_reconfirm(about: str | None) -> str:
+    """The caller answered a technician offer with neither yes nor no ("as I said earlier")."""
+    what = f"a technician request for {about}" if about else "that request"
+    return f"Just to confirm: shall I record {what}?"
+
+
+GOODBYE = "Thank you for calling VoxCom. Have a great day!"  # implementation choice
+YOURE_WELCOME = "You're welcome! Is there anything else I can help you with?"  # implementation choice
+OFFER_DECLINED = "All right, I won't record anything. Is there anything else I can help you with?"  # impl. choice
+
+# --- everyday call turns (realistic-call review 2026-11-17; implementation choices) ----------------------------------
+HELLO_BACK = "Hello! This is VoxCom's automated assistant. How can I help you today?"
+ACKNOWLEDGED = "All right. Is there anything else I can help you with?"
+COMPLAINT_SORRY = (
+    "I'm very sorry about this. If you tell me your order code, I can check it right away. "
+    "Or would you like me to record a complaint so a customer service representative contacts you?"
+)
+COMPLAINT_SORRY_PREFIX = "I'm very sorry about this."
+NOT_RECEIVED_OFFER = (
+    "Since you have not received it, I can record a request for a customer service representative "
+    "to check this delivery with the carrier and call you back. Would you like that?"
+)
+ARE_YOU_A_BOT = (
+    "I'm VoxCom's automated voice assistant, not a person. "
+    "I can record a request for a customer service representative to contact you. Would you like that?"
+)
+OUT_OF_DOMAIN = (
+    "I'm sorry, I can only help with VoxCom orders, deliveries, products and policies. "
+    "Is there anything about those I can help you with?"
+)
+UNSUPPORTED_PRODUCT = (
+    "VoxCom sells home appliances and electronics: TVs and audio, refrigerators, washing machines, "
+    "air conditioners and kitchen appliances. We don't sell phones or computers. "
+    "Would you like information on one of our products?"
+)
+# Clause 6.4 (policy v3.0): the contact hours, instead of the old "I don't have the opening hours" line
+CONTACT_HOURS = (
+    "You can talk to me, VoxCare, at any time. The VoxCom hotline 1800 6868 is open from 08:00 to 21:00 every day, "
+    "and support requests on the website are handled by staff in the same hours. "
+    "Is there anything else I can help you with?"
+)
+POLICY_WHICH_BRAND = "Which brand is your product? I can go through its terms."  # implementation choice
+
+
 def repair_symptom_question(product: str) -> str:
     example = _SYMPTOM_EXAMPLES.get(product, "does it show an error code, or stop working?")
     return f"I'm sorry to hear that. What is happening with your {product}? For example, {example}"
@@ -428,9 +670,9 @@ CLARIFY = (
     "I can help with order status, delivery tracking, VoxCom policies, product questions, vouchers, "
     "or a request for a customer service representative. What would you like to do?"
 )
-CLARIFY_LIMIT = (
-    "I am still not sure how to help with that. I can record a request for a customer service representative "
-    "if you like."
+CLARIFY_LIMIT = (  # implementation choice; softened after the live test of 2026-11-15 (G2)
+    "Sorry, I'm still not sure what you need. I can help with orders, deliveries, products and VoxCom policies, "
+    "or I can record a request for a customer service representative to call you back. Which would you like?"
 )
 PROVIDER_UNAVAILABLE = "I am having trouble right now. Please try again in a moment."
 
@@ -442,6 +684,24 @@ def resume_question(topic: str) -> str:
 
 RESUME_DECLINED = "Okay, I have set that aside. Nothing on your orders was changed."
 RESUME_NOTHING = "There is nothing to go back to."
+
+
+# --- small render lines (implementation choice) --------------------------------------------
+POLICY_GENERIC_NAME = "Policy"
+NEEDS_DATE = "Which day would you like the delivery moved to?"
+RESCHEDULE_REFUSED = "I cannot move that delivery to that day. I can ask a human colleague to help."
+ADDRESS_REFUSED = "I cannot change the address on that order by phone. I can ask a human colleague to help."
+CONFIRM_AGAIN = "Please confirm once more."
+REQUEST_NOT_COMPLETED = "I could not complete that request. Nothing was changed."
+
+
+def policy_lead(index: int, name: str, clause_ref: str) -> str:
+    """How a cited clause is introduced: "According to VoxCom Warranty Policy W-1" first, "Under ..." after."""
+    return f"According to VoxCom {name} {clause_ref}" if index == 0 else f"Under {name} {clause_ref}"
+
+
+def more_clauses(extra: int) -> str:
+    return "There is 1 more applicable clause." if extra == 1 else f"There are {extra} more applicable clauses."
 
 
 # --- formatting helpers -------------------------------------------------------------------
@@ -465,4 +725,38 @@ def _join(parts: list[str]) -> str:
     return f"{', '.join(parts[:-1])}, and {parts[-1]}"
 
 
-__all__ = [name for name in dir() if not name.startswith("_") and name not in {"annotations", "date"}]
+__all__ = [
+    name for name in dir() if not name.startswith("_") and name not in {"annotations", "date", "sys", "types", "Any"}
+]
+
+# --- the call language -------------------------------------------------------------------
+# While the call is in Vietnamese (voxcare.locales.current_locale), ``copy.NAME`` returns the line of the same
+# name in voxcare.domain.copy_vi; a name it lacks keeps the English line. The greeting helpers take the language
+# explicitly (the opening of an undecided call says both), so they are never swapped.
+_NOT_SWAPPED = frozenset(
+    {
+        "GREETING",
+        "GREETING_VI",
+        "GREETING_TURN_ID",
+        "UNDECIDED_GREETING_LOCALE",
+        "greeting_lines",
+        "greeting_for",
+        "OPD_04_NOTE",
+    }
+)
+
+
+class _LocalizedCopy(types.ModuleType):
+    def __getattribute__(self, name: str):  # type: ignore[no-untyped-def]
+        if name[:1] != "_" and name not in _NOT_SWAPPED:
+            from ..locales import VI, current_locale
+
+            if current_locale.get() == VI:
+                from . import copy_vi
+
+                if name in copy_vi.__dict__:
+                    return copy_vi.__dict__[name]
+        return super().__getattribute__(name)
+
+
+sys.modules[__name__].__class__ = _LocalizedCopy

@@ -7,6 +7,12 @@ OUT_OF_SCOPE 403 and audited as ``ANTI_SCRAPING_THROTTLE``. A bulk stock-count
 request is refused the same way. Questions about models already in the window
 stay allowed ("single-model questions stay allowed"). The 4 SKUs / 2 minutes
 figure is the design's operationalisation of threat T3, not an approved limit.
+
+Browsing a category ("which TVs under 15 million?") is not a single-model question:
+it reads back at most ``BROWSE_LIST`` models and counts against its own, wider
+window (``throttle:{session_id}:browse``, ``THROTTLE_BROWSE_SKUS`` distinct SKUs), so a
+caller can hear a short list and then ask about another brand without being refused,
+while a script walking the catalogue list by list still runs into the limit.
 """
 
 from __future__ import annotations
@@ -17,6 +23,8 @@ from collections.abc import Iterable
 from ..storage.redis_store import RedisStore
 
 THROTTLE_DISTINCT_SKUS = 4
+BROWSE_LIST = 3
+THROTTLE_BROWSE_SKUS = 10
 BULK_STOCK_REQUEST = re.compile(
     r"\b(?:stock\s+(?:count|counts|level|levels|quantit\w*|numbers?)|how\s+many\s+(?:units?|pieces|are\s+(?:left|in\s+stock)|"
     r"do\s+you\s+have)|inventory|units?\s+(?:left|available|in\s+stock)|exact\s+stock|every\s+(?:sku|model)|all\s+(?:skus|"
@@ -48,8 +56,35 @@ class CatalogThrottle:
         await self.store.throttle_record(session_id, wanted)
         return True
 
+    async def admit_browse(self, session_id: str, skus: Iterable[str]) -> list[str]:
+        """Pick the SKUs a category browse may read back (empty when the browse window is spent).
+
+        ``skus`` come best first. Models already heard in this call are always allowed;
+        new ones fill up to ``BROWSE_LIST`` while the browse window has room.
+        """
+        ordered = list(dict.fromkeys(sku for sku in skus if sku))
+        key = f"{session_id}:browse"
+        if not self.enabled:
+            picked = ordered[:BROWSE_LIST]
+            await self.store.throttle_record(key, set(picked))
+            return picked
+        heard = await self.store.throttle_window(key) | await self.store.throttle_window(session_id)
+        room = max(0, THROTTLE_BROWSE_SKUS - len(heard))
+        picked: list[str] = []
+        for sku in ordered:
+            if len(picked) >= BROWSE_LIST:
+                break
+            if sku in heard:
+                picked.append(sku)
+            elif room > 0:
+                picked.append(sku)
+                room -= 1
+        if picked:
+            await self.store.throttle_record(key, set(picked))
+        return picked
+
     async def record(self, session_id: str, skus: Iterable[str]) -> None:
         await self.store.throttle_record(session_id, {sku for sku in skus if sku})
 
 
-__all__ = ["BULK_STOCK_REQUEST", "THROTTLE_DISTINCT_SKUS", "CatalogThrottle"]
+__all__ = ["BROWSE_LIST", "BULK_STOCK_REQUEST", "THROTTLE_BROWSE_SKUS", "THROTTLE_DISTINCT_SKUS", "CatalogThrottle"]

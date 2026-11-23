@@ -2,8 +2,10 @@
 
 Every adapter implements the same ``plan_turn`` contract: return every tool
 call the model emitted, in order (empty list = no tool), capped at
-``MAX_TOOL_CALLS_PER_TURN``. The models never write the spoken answer; the
-session boundary renders it from tool results.
+``MAX_TOOL_CALLS_PER_TURN``. The session renders a
+draft answer from the tool results; with ``VOXCARE_REPLY_STYLE=natural`` it
+asks the same model to word that answer (``compose_reply``, no tools) and keeps
+it only when the output guard finds every fact in the tool results.
 """
 
 from __future__ import annotations
@@ -12,10 +14,10 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, TypeVar
 
-from anthropic import AsyncAnthropic
+from anthropic import AsyncAnthropic, BadRequestError
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
 from ..contracts import MAX_TOOL_CALLS_PER_TURN, PlannedCalls, PlannedToolCall
@@ -27,6 +29,14 @@ _REQUEST_TIMEOUT_S = 12.0
 # Room for three tool calls plus any text the model writes first: at 250, a multi-tool plan was cut inside the
 # JSON arguments and arrived as tool calls with empty inputs.
 _RESPONSES_MAX_OUTPUT_TOKENS = 1024
+_COMPOSE_MAX_OUTPUT_TOKENS = 400  # two or three spoken sentences
+
+
+T = TypeVar("T")
+
+
+class EmptyWording(RuntimeError):
+    """The model answered a wording request without any text; the reason is logged, the draft is spoken."""
 
 
 def _is_unsupported_parameter(exc: Exception, parameter: str) -> bool:
@@ -107,6 +117,16 @@ class OpenAIResponsesAdapter:
             calls.append(PlannedToolCall(item.name, _parse_arguments(item.arguments), getattr(item, "call_id", "")))
         return _capped(calls, "".join(text))
 
+    async def compose_reply(self, *, system: str, messages: Sequence[Mapping[str, str]]) -> str:
+        response = await self.client.responses.create(
+            model=self.model,
+            instructions=system,
+            input=list(messages),
+            reasoning={"effort": "none"},
+            max_output_tokens=_COMPOSE_MAX_OUTPUT_TOKENS,
+        )
+        return str(getattr(response, "output_text", "") or "")
+
 
 class OpenAIChatCompletionsAdapter:
     """Chat-completions transport for OpenAI-compatible gateways (demo deviation from the Responses design).
@@ -180,6 +200,18 @@ class OpenAIChatCompletionsAdapter:
         ]
         return _capped(calls, "".join(text))
 
+    async def compose_reply(self, *, system: str, messages: Sequence[Mapping[str, str]]) -> str:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, *messages],
+            "max_tokens": max(self.max_tokens, _COMPOSE_MAX_OUTPUT_TOKENS),
+        }
+        if self.reasoning_effort:
+            payload["extra_body"] = {"reasoning_effort": self.reasoning_effort}
+        response = await self.client.chat.completions.create(**payload)
+        choices = getattr(response, "choices", None) or []
+        return str(getattr(getattr(choices[0], "message", None), "content", "") or "") if choices else ""
+
 
 class AnthropicMessagesAdapter:
     """Anthropic Messages with one tool call per turn: the sticky fallback, or the primary model
@@ -190,6 +222,24 @@ class AnthropicMessagesAdapter:
     def __init__(self, *, api_key: str, model: str, base_url: str | None = None) -> None:
         self.model = model
         self.client = AsyncAnthropic(api_key=api_key, base_url=base_url, timeout=_REQUEST_TIMEOUT_S, max_retries=0)
+        # Recent models may think before answering by default; on a 300-400 token budget the thinking used it all
+        # and the wording came back empty (stop_reason max_tokens, only a thinking block), and it adds seconds to a
+        # voice turn. Thinking is switched off; a model or gateway that rejects the parameter gets it dropped.
+        self._thinking: dict[str, object] | None = {"type": "disabled"}
+
+    async def _streamed(self, **kwargs: Any) -> Any:
+        async with self.client.messages.stream(**kwargs) as stream:
+            return await stream.get_final_message()
+
+    async def _create(self, call: Callable[..., Awaitable[T]], **kwargs: object) -> T:
+        if self._thinking is not None:
+            try:
+                return await call(**kwargs, thinking=self._thinking)
+            except BadRequestError as exc:
+                if "thinking" not in str(exc).lower():
+                    raise
+                self._thinking = None
+        return await call(**kwargs)
 
     async def plan_turn(
         self, *, user_text: str, history: Sequence[Mapping[str, str]], available_tools: Sequence[Mapping[str, object]]
@@ -198,7 +248,8 @@ class AnthropicMessagesAdapter:
             {"name": tool["name"], "description": tool["description"], "input_schema": tool["parameters"]}
             for tool in available_tools
         ]
-        async with self.client.messages.stream(
+        response = await self._create(
+            self._streamed,
             model=self.model,
             max_tokens=_RESPONSES_MAX_OUTPUT_TOKENS,
             system=SYSTEM_PROMPT,
@@ -206,8 +257,7 @@ class AnthropicMessagesAdapter:
             tools=tools,
             # several tool_use blocks in one response (lookup + track, search + compare + voucher), capped at 3
             tool_choice={"type": "auto", "disable_parallel_tool_use": False},
-        ) as stream:
-            response = await stream.get_final_message()
+        )
         calls = [
             PlannedToolCall(block.name, block.input, block.id)
             for block in response.content
@@ -217,6 +267,22 @@ class AnthropicMessagesAdapter:
         if getattr(response, "stop_reason", None) == "max_tokens":
             note = f"{note} [output cut at the token limit]".strip()
         return _capped(calls, note)
+
+    async def compose_reply(self, *, system: str, messages: Sequence[Mapping[str, str]]) -> str:
+        response = await self._create(
+            self.client.messages.create,
+            model=self.model,
+            max_tokens=_COMPOSE_MAX_OUTPUT_TOKENS,
+            system=system,
+            messages=list(messages),
+        )
+        text = " ".join(str(block.text) for block in response.content if getattr(block, "type", None) == "text")
+        if not text.strip():
+            kinds = sorted({str(getattr(block, "type", "?")) for block in response.content}) or ["nothing"]
+            raise EmptyWording(
+                f"no text (stop_reason {getattr(response, 'stop_reason', None)}, got {', '.join(kinds)})"
+            )
+        return text
 
 
 class CascadeDialogueProvider:
@@ -279,6 +345,11 @@ class CascadeDialogueProvider:
             return await self.fallback.plan_turn(**call)
         self._consecutive_retryable_failures = 0
         return result
+
+    async def compose_reply(self, *, system: str, messages: Sequence[Mapping[str, str]]) -> str:
+        """Words a read answer with whichever model is active; a failure here only costs the natural wording."""
+        active = self.fallback if (self._fallback_active and self.fallback is not None) else self.primary
+        return await active.compose_reply(system=system, messages=messages)
 
     @staticmethod
     def _is_retryable(exc: Exception) -> bool:

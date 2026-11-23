@@ -25,7 +25,7 @@ from importlib.resources import files
 from typing import Any, Protocol
 
 from ..domain.clock import DEMO_TIMEZONE
-from . import seed
+from . import seed, seed_ops
 
 logger = logging.getLogger("voxcare.storage")
 
@@ -66,6 +66,18 @@ class Repository(Protocol):
         self, order_code: str, expected_version: int, changes: Mapping[str, Any], now: datetime
     ) -> int: ...
     async def set_stock(self, sku: str, quantity: int) -> None: ...
+    async def select(
+        self,
+        table: str,
+        where: Mapping[str, Any] | None = None,
+        *,
+        order_by: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]: ...
+    async def insert_row(self, table: str, row: Mapping[str, Any]) -> None: ...
+    async def update_rows(self, table: str, where: Mapping[str, Any], changes: Mapping[str, Any]) -> int: ...
+    async def delete_rows(self, table: str, where: Mapping[str, Any]) -> int: ...
     async def close(self) -> None: ...
 
 
@@ -91,6 +103,76 @@ def plain(value: Any) -> Any:
     return value
 
 
+# Tables the generic row operations may touch (operations surfaces: storefront, back office, call center).
+OPS_TABLES = frozenset(
+    {
+        "customer",
+        "product",
+        "product_variant",
+        "orders",
+        "order_item",
+        "shipment",
+        "shipment_event",
+        "installation",
+        "warranty_rma",
+        "promotion",
+        "agent_activity",
+        "audit_log",
+        *seed_ops.OPS_TABLE_NAMES,
+    }
+)
+APPEND_ONLY_TABLES = frozenset({"audit_log", "agent_activity", "staff_activity"})
+SEED_PROFILES = ("core", "full")
+
+
+class AppendOnlyTable(PermissionError):
+    """UPDATE or DELETE attempted on an append-only table."""
+
+
+def _checked_table(table: str, *, mutate: bool = False) -> str:
+    if table not in OPS_TABLES:
+        raise ValueError(f"unknown table: {table!r}")
+    if mutate and table in APPEND_ONLY_TABLES:
+        raise AppendOnlyTable(table)
+    return table
+
+
+def _checked_columns(columns: Iterable[str]) -> list[str]:
+    names = list(columns)
+    for name in names:
+        if not name.isidentifier():
+            raise ValueError(f"not a column name: {name!r}")
+    return names
+
+
+def _matches(row: Mapping[str, Any], where: Mapping[str, Any] | None) -> bool:
+    for column, expected in (where or {}).items():
+        actual = row.get(column)
+        if isinstance(expected, list | tuple | set | frozenset):
+            if actual not in expected:
+                return False
+        elif actual != expected:
+            return False
+    return True
+
+
+_RULE_PROTECTED_TABLES = frozenset({"audit_log", "staff_activity"})
+
+
+def _ops_seed(profile: str) -> list[tuple[str, str, list[dict[str, Any]]]]:
+    """``(marker, table, rows)`` in insertion order; PostgreSQL inserts each marker's rows exactly once."""
+    if profile not in SEED_PROFILES:
+        raise ValueError(f"VOXCARE_SEED_PROFILE must be one of {SEED_PROFILES}")
+    seeds = [("seed:base", table, rows) for table, rows in seed_ops.base_tables()]
+    seeds.extend(("seed:customer-login", table, rows) for table, rows in seed_ops.customer_login_tables(full=False))
+    if profile == "full":
+        seeds.extend(("seed:full", table, rows) for table, rows in seed_ops.full_tables())
+        seeds.extend(
+            ("seed:customer-login-full", table, rows) for table, rows in seed_ops.customer_login_tables(full=True)
+        )
+    return seeds
+
+
 _ORDER_COLUMNS = {
     "status",
     "payment_status",
@@ -108,11 +190,16 @@ class MemoryRepository:
 
     backend = "memory"
 
-    def __init__(self) -> None:
+    def __init__(self, *, profile: str = "core") -> None:
         self.read_log: list[str] = []
+        self.profile = profile
         self.tables: dict[str, list[dict[str, Any]]] = {name: copy.deepcopy(rows) for name, rows in seed.TABLES}
         self.tables["audit_log"] = []
         self.tables["agent_activity"] = []
+        for name in seed_ops.OPS_TABLE_NAMES:
+            self.tables.setdefault(name, [])
+        for _, name, rows in _ops_seed(profile):
+            self.tables.setdefault(name, []).extend(copy.deepcopy(rows))
         self.fail_with: BaseException | None = None  # tests: raise this from every call
         self.delay_s: float = 0.0  # tests: simulate a slow store
 
@@ -185,8 +272,15 @@ class MemoryRepository:
 
     def _joined(self) -> list[dict[str, Any]]:
         products = {row["product_id"]: row for row in self._rows("product")}
+        hidden = {
+            row["product_id"]
+            for row in self._rows("product_content")
+            if row.get("listing_status", "active") != "active"
+        }
         joined = []
         for variant in self._rows("product_variant"):
+            if variant["product_id"] in hidden:
+                continue  # taken off the VoxCom storefront in the back office: the assistant does not offer it
             product = products[variant["product_id"]]
             joined.append(copy.deepcopy({**product, **variant}))
         return sorted(joined, key=lambda row: row["sku"])
@@ -254,6 +348,52 @@ class MemoryRepository:
             if row["sku"] == sku:
                 row["stock_quantity"] = quantity
 
+    # -- generic row operations (operations surfaces) --
+
+    async def select(
+        self,
+        table: str,
+        where: Mapping[str, Any] | None = None,
+        *,
+        order_by: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        await self._touch(_checked_table(table))
+        rows = [copy.deepcopy(row) for row in self.tables.setdefault(table, []) if _matches(row, where)]
+        if order_by:
+            present = sorted(
+                (row for row in rows if row.get(order_by) is not None),
+                key=lambda row: row[order_by],
+                reverse=descending,
+            )
+            rows = present + [row for row in rows if row.get(order_by) is None]
+        return rows[:limit] if limit is not None else rows
+
+    async def insert_row(self, table: str, row: Mapping[str, Any]) -> None:
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.tables.setdefault(_checked_table(table), []).append(copy.deepcopy(dict(row)))
+
+    async def update_rows(self, table: str, where: Mapping[str, Any], changes: Mapping[str, Any]) -> int:
+        if self.fail_with is not None:
+            raise self.fail_with
+        count = 0
+        for row in self.tables.setdefault(_checked_table(table, mutate=True), []):
+            if _matches(row, where):
+                row.update(copy.deepcopy(dict(changes)))
+                count += 1
+        return count
+
+    async def delete_rows(self, table: str, where: Mapping[str, Any]) -> int:
+        if self.fail_with is not None:
+            raise self.fail_with
+        rows = self.tables.setdefault(_checked_table(table, mutate=True), [])
+        kept = [row for row in rows if not _matches(row, where)]
+        removed = len(rows) - len(kept)
+        self.tables[table] = kept
+        return removed
+
     async def close(self) -> None:
         return None
 
@@ -282,6 +422,7 @@ class PostgresRepository:
             raise ValueError("schema must be a plain identifier")
         self.schema = schema
         self.dsn = dsn
+        self.profile = "core"
         self.read_log: list[str] = []
         self._pool = ConnectionPool(
             dsn,
@@ -308,8 +449,13 @@ class PostgresRepository:
 
     # -- schema management --
 
-    def _ensure_schema_sync(self, *, reset: bool) -> bool:
-        """Create the schema and seed it when missing (or when ``reset``). Returns True when it seeded."""
+    def _ensure_schema_sync(self, *, reset: bool, profile: str = "core") -> bool:
+        """Create the schema and seed it when missing (or when ``reset``). Returns True when it seeded.
+
+        The operations schema (``schema_ops.sql``) is idempotent and applied on every start; its seed rows are
+        inserted once per profile (marker rows in ``ops_meta``), so later edits are never overwritten.
+        """
+        ops_seed = _ops_seed(profile)
         with self._pool.connection() as conn:
             if reset:
                 conn.execute(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE')
@@ -317,26 +463,46 @@ class PostgresRepository:
                 "SELECT 1 FROM information_schema.tables WHERE table_schema = %s AND table_name = 'customer'",
                 (self.schema,),
             ).fetchone()
-            if exists:
-                return False
-            ddl = files("voxcare.storage").joinpath("schema.sql").read_text(encoding="utf-8")
+            seeded = not exists
+            if seeded:
+                ddl = files("voxcare.storage").joinpath("schema.sql").read_text(encoding="utf-8")
+                with conn.transaction():
+                    conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
+                    conn.execute(f'SET LOCAL search_path TO "{self.schema}"')
+                    conn.execute(ddl)
+                    for table, rows in seed.TABLES:
+                        self._insert_seed(conn, table, rows)
+            ops_ddl = files("voxcare.storage").joinpath("schema_ops.sql").read_text(encoding="utf-8")
             with conn.transaction():
-                conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
                 conn.execute(f'SET LOCAL search_path TO "{self.schema}"')
-                conn.execute(ddl)
-                for table, rows in seed.TABLES:
-                    for row in rows:
-                        columns = list(row)
-                        placeholders = ", ".join(["%s"] * len(columns))
-                        values = [_db_value(row[column]) for column in columns]
-                        conn.execute(
-                            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",  # noqa: S608
-                            values,
-                        )
-            return True
+                conn.execute("SET LOCAL statement_timeout = 0")
+                conn.execute(ops_ddl)
+                done = {row["meta_key"] for row in conn.execute("SELECT meta_key FROM ops_meta").fetchall()}
+                for marker in dict.fromkeys(marker for marker, _, _ in ops_seed):
+                    if marker in done:
+                        continue
+                    for seed_marker, table, rows in ops_seed:
+                        if seed_marker == marker:
+                            self._insert_seed(conn, table, rows, on_conflict=True)
+                    conn.execute("INSERT INTO ops_meta (meta_key, meta_value) VALUES (%s, %s)", (marker, "1"))
+            return seeded
 
-    async def ensure_schema(self, *, reset: bool = False) -> bool:
-        seeded = await asyncio.to_thread(self._ensure_schema_sync, reset=reset)
+    @staticmethod
+    def _insert_seed(conn: Any, table: str, rows: Sequence[Mapping[str, Any]], *, on_conflict: bool = False) -> None:
+        # PostgreSQL rejects ON CONFLICT on a table with rules, and the append-only logs are protected by rules.
+        suffix = " ON CONFLICT DO NOTHING" if on_conflict and table not in _RULE_PROTECTED_TABLES else ""
+        for row in rows:
+            columns = list(row)
+            placeholders = ", ".join(["%s"] * len(columns))
+            values = [_db_value(row[column]) for column in columns]
+            conn.execute(
+                f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders}){suffix}",  # noqa: S608
+                values,
+            )
+
+    async def ensure_schema(self, *, reset: bool = False, profile: str = "core") -> bool:
+        self.profile = profile
+        seeded = await asyncio.to_thread(self._ensure_schema_sync, reset=reset, profile=profile)
         if seeded:
             logger.info("PostgreSQL schema %s created and seeded", self.schema)
         return seeded
@@ -413,13 +579,16 @@ class PostgresRepository:
     _PRODUCT_SELECT = (
         "SELECT p.product_id, p.product_name, p.category, p.brand, p.base_price, p.warranty_months, "
         "p.specifications_json, v.variant_id, v.sku, v.color, v.storage_capacity, v.screen_size, v.price, "
-        "v.stock_quantity FROM product_variant v JOIN product p USING (product_id)"
+        "v.stock_quantity FROM product_variant v JOIN product p USING (product_id) "
+        "LEFT JOIN product_content c ON c.product_id = v.product_id "
+        # a model taken off the VoxCom storefront in the back office is not offered by the assistant either
+        "WHERE COALESCE(c.listing_status, 'active') = 'active'"
     )
 
     async def search_products(
         self, category: str, brand: str | None, max_price_vnd: int | None, keyword: str | None
     ) -> list[dict[str, Any]]:
-        sql = self._PRODUCT_SELECT + " WHERE p.category = %s"
+        sql = self._PRODUCT_SELECT + " AND p.category = %s"
         params: list[Any] = [category]
         if brand:
             sql += " AND lower(p.brand) = lower(%s)"
@@ -432,7 +601,7 @@ class PostgresRepository:
 
     async def get_products_by_skus(self, skus: Sequence[str]) -> list[dict[str, Any]]:
         return await self._query(
-            "product_variant", self._PRODUCT_SELECT + " WHERE v.sku = ANY(%s) ORDER BY v.sku", (list(skus),)
+            "product_variant", self._PRODUCT_SELECT + " AND v.sku = ANY(%s) ORDER BY v.sku", (list(skus),)
         )
 
     async def get_promotion(self, voucher_code: str) -> dict[str, Any] | None:
@@ -512,6 +681,71 @@ class PostgresRepository:
             self._execute_sync, "UPDATE product_variant SET stock_quantity = %s WHERE sku = %s", (quantity, sku)
         )
 
+    # -- generic row operations (operations surfaces) --
+
+    @staticmethod
+    def _where_sql(where: Mapping[str, Any] | None) -> tuple[str, list[Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        for column in _checked_columns((where or {}).keys()):
+            value = (where or {})[column]
+            if value is None:
+                clauses.append(f"{column} IS NULL")
+            elif isinstance(value, list | tuple | set | frozenset):
+                clauses.append(f"{column} = ANY(%s)")
+                params.append(list(value))
+            else:
+                clauses.append(f"{column} = %s")
+                params.append(value)
+        return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    async def select(
+        self,
+        table: str,
+        where: Mapping[str, Any] | None = None,
+        *,
+        order_by: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        clause, params = self._where_sql(where)
+        sql = f"SELECT * FROM {_checked_table(table)}{clause}"  # noqa: S608
+        if order_by:
+            (column,) = _checked_columns([order_by])
+            sql += f" ORDER BY {column} {'DESC' if descending else 'ASC'} NULLS LAST"
+        if limit is not None:
+            sql += " LIMIT %s"
+            params.append(int(limit))
+        return await self._query(table, sql, params)
+
+    async def insert_row(self, table: str, row: Mapping[str, Any]) -> None:
+        columns = _checked_columns(row.keys())
+        placeholders = ", ".join(["%s"] * len(columns))
+        await asyncio.to_thread(
+            self._execute_sync,
+            f"INSERT INTO {_checked_table(table)} ({', '.join(columns)}) VALUES ({placeholders})",  # noqa: S608
+            [_db_value(row[column]) for column in columns],
+        )
+
+    async def update_rows(self, table: str, where: Mapping[str, Any], changes: Mapping[str, Any]) -> int:
+        columns = _checked_columns(changes.keys())
+        if not columns:
+            return 0
+        clause, params = self._where_sql(where)
+        assignments = ", ".join(f"{column} = %s" for column in columns)
+        return await asyncio.to_thread(
+            self._execute_sync,
+            f"UPDATE {_checked_table(table, mutate=True)} SET {assignments}{clause}",  # noqa: S608
+            [*(_db_value(changes[column]) for column in columns), *params],
+        )
+
+    async def delete_rows(self, table: str, where: Mapping[str, Any]) -> int:
+        clause, params = self._where_sql(where)
+        if not clause:
+            raise ValueError("delete_rows needs a filter")
+        sql = f"DELETE FROM {_checked_table(table, mutate=True)}{clause}"  # noqa: S608
+        return await asyncio.to_thread(self._execute_sync, sql, params)
+
 
 def _json(value: Any) -> str | None:
     return None if value is None else json.dumps(value, ensure_ascii=False, default=str)
@@ -528,7 +762,11 @@ def utc_now_from(clock_now: datetime) -> datetime:
 
 
 __all__ = [
+    "APPEND_ONLY_TABLES",
     "DEFAULT_SCHEMA",
+    "OPS_TABLES",
+    "SEED_PROFILES",
+    "AppendOnlyTable",
     "MemoryRepository",
     "PostgresRepository",
     "Repository",

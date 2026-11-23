@@ -19,6 +19,7 @@ Writes are never proposed by, or visible to, the model.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -30,15 +31,18 @@ from ..contracts import MAX_TOOL_CALLS_PER_TURN, PlannedToolCall
 from ..domain import copy
 from ..domain.clock import Clock, local_today
 from ..domain.enums import Actor
-from ..domain.rules import classify_fault, detect_symptom, product_categories_in, within_return_window
+from ..domain.rules import brands_in, classify_fault, detect_symptom, product_categories_in, within_return_window
 from ..domain.services.writes import WriteOutcome, WriteService
+from ..locales import VI, caller_words, current_locale
 from ..middleware.registry import TOOLS
 from ..middleware.tool_middleware import ToolContext, ToolMiddleware, ToolResult
+from ..providers.base import COMPOSE_PROMPT, compose_messages
 from ..providers.keyword import KeywordPlanner
 from ..security import pii
 from ..storage.db import Repository
 from . import intents
-from .render import Rendered, render_results, write_guard
+from .compose import check_composed, check_small_talk, clean, facts_json, history_tail
+from .render import DETAILS_ASK, Rendered, render_results, write_guard
 from .speech import speakable
 
 logger = logging.getLogger("voxcare.dialogue")
@@ -58,6 +62,7 @@ class Flags:
     fr_auth_02: bool = True  # Scenario 3 full refusal wording
     fr_sec_01: bool = True  # anti-scraping throttle (applied in the middleware)
     write_mode: str = "record_only"  # record_only | fake_oms
+    reply_style: str = "natural"  # natural: the model words answered reads (output-guarded) | template
 
 
 @dataclass
@@ -81,6 +86,17 @@ def _at(code: str, reply: TurnReply, **detail: Any) -> TurnReply:
     """Record the branch that handled this turn before any branch it delegated to."""
     reply.route.insert(0, {"code": code, **{key: value for key, value in detail.items() if value is not None}})
     return reply
+
+
+def _shows_delivered(results: Sequence[ToolResult]) -> bool:
+    """A lookup or tracking result that says the order was delivered."""
+    for result in results:
+        if not result.ok:
+            continue
+        record = result.envelope.get("order") or result.envelope.get("shipment") or {}
+        if "delivered" in {record.get("order_status"), record.get("shipment_status")}:
+            return True
+    return False
 
 
 def _reply(text: str, outcome: str, *, topic: str | None = None, **fields: Any) -> TurnReply:
@@ -117,6 +133,10 @@ class DialogueManager:
         reply = await self._decide(state, raw_text=raw_text, text=text, planner=planner, is_current=is_current)
         if reply.outcome in {"STALE_DISCARDED", "DEPENDENCY_UNAVAILABLE"}:
             return reply
+        # The output guard of the natural wording checks English against English facts: a Vietnamese call
+        # speaks the fixed Vietnamese lines (voxcare.domain.copy_vi) instead.
+        if self.flags.reply_style == "natural" and planner is not None and current_locale.get() != VI:
+            await self._natural_wording(state, reply, text=text, planner=planner)
         if reply.write is not None:  # the write guard covers write-flow replies (reads may report a cancelled order)
             guarded = write_guard(reply.text, execution_confirmed=reply.write.kind in {"COMPLETED", "ALREADY_APPLIED"})
             if guarded != reply.text:
@@ -141,6 +161,9 @@ class DialogueManager:
             if intents.YES.search(probe) and paused:
                 reply = _reply(paused.get("reply") or copy.RESUME_NOTHING, "RESUMED", topic=paused.get("label"))
                 return _at("RESUME_ANSWER", reply, answer="yes", topic=paused.get("label"))
+            if intents.CLOSING.search(probe) and intents.BYE.search(probe):
+                # "No need, I want to end the call here" (live log 2026-11-20) ends the call, not just the resume
+                return _at("CLOSING", _reply(copy.GOODBYE, "CONVERSATION_CLOSED"))
             if intents.NO.search(probe):
                 return _at("RESUME_ANSWER", _reply(copy.RESUME_DECLINED, "RESUME_DECLINED"), answer="no")
 
@@ -150,8 +173,38 @@ class DialogueManager:
                 return await self._verify(state, phone, planner=planner, is_current=is_current)
 
         offered = state.pop("handoff_offered", None)
-        if offered and intents.YES.search(probe) and not state.get("pending_action_id"):
-            return _at("HANDOFF_OFFER_ACCEPTED", await self._escalate(state, text, offered, "NORMAL"), reason=offered)
+        repair_offer = state.pop("repair_offer", None)
+        accepted = bool(intents.YES.search(probe) or intents.RECORD_IT.search(probe))
+        if offered and accepted and not state.get("pending_action_id"):
+            line_for = None
+            if repair_offer:
+                product, about = repair_offer.get("product"), repair_offer.get("about")
+                line_for = lambda ticket: copy.technician_handoff(ticket, product, about)  # noqa: E731
+            reply = await self._escalate(state, text, offered, "NORMAL", line_for=line_for)
+            return _at("HANDOFF_OFFER_ACCEPTED", reply, reason=offered)
+        if (
+            offered
+            and not state.get("pending_action_id")
+            and (intents.CLOSING.search(probe) or (intents.NO.search(probe) and len(probe.split()) <= 3))
+        ):
+            # "no" to "Would you like me to record a request?" records nothing (log SES-b084bbd8); "thanks, goodbye"
+            # also ends the call instead of asking "anything else?" (scenario review 2026-11-20)
+            if intents.CLOSING.search(probe) and intents.BYE.search(probe):
+                return _at("CLOSING", _reply(copy.GOODBYE, "CONVERSATION_CLOSED"))
+            return _at("HANDOFF_OFFER_DECLINED", _reply(copy.OFFER_DECLINED, "OFFER_DECLINED"), reason=offered)
+        if (
+            offered
+            and repair_offer
+            and not state.get("pending_action_id")
+            and (intents.REFERS_BACK.search(probe) or intents.fault_in(probe))
+            and not intents.order_code_in(probe)
+        ):
+            # "as I said in earlier response" to "Would you like me to record a technician request?" (log
+            # SES-b084bbd8 replay): the offer stays open and is asked once more; the model is not asked, it had
+            # promised a request it could not record.
+            state["handoff_offered"], state["repair_offer"] = offered, repair_offer
+            reply = _reply(copy.offer_reconfirm(repair_offer.get("about")), "REPAIR_UNKNOWN_SYMPTOM")
+            return _at("HANDOFF_OFFER_REPEATED", reply, reason=offered)
 
         dropped: WriteOutcome | None = None
         if state.get("pending_action_id"):
@@ -206,11 +259,55 @@ class DialogueManager:
                 return _at("DIAGNOSIS_LEFT", reply, stage=stage)
             return _at("DIAGNOSIS_STEP", await self._diagnosis_step(state, text, probe=probe), stage=stage)
 
+        if intents.are_you_a_bot(probe):
+            # "Are you a real person?" asks about the assistant; a callback is offered, nothing is recorded yet
+            # (realistic-call review 2026-11-17)
+            state["handoff_offered"] = "CUSTOMER_REQUESTED_ESCALATION"
+            return _at("ARE_YOU_A_BOT", _reply(copy.ARE_YOU_A_BOT, "SMALL_TALK"))
         if intents.HUMAN.search(probe):
             return _at("HUMAN_REQUEST", await self._escalate(state, text, "CUSTOMER_REQUESTED_ESCALATION", "NORMAL"))
+        if not intake and intents.CLOSING.search(probe):
+            # "no" / "no thank you" after "Is there anything else...?" ends the call politely; it is never a new
+            # request (log SES-b084bbd8, turns 8 and 15 had recorded a second handoff ticket).
+            if intents.ANYTHING_ELSE.search(str(state.get("last_reply") or "")) or intents.BYE.search(probe):
+                return _at("CLOSING", _reply(copy.GOODBYE, "CONVERSATION_CLOSED"))
+            if intents.THANKS.search(probe):
+                return _at("THANKS", _reply(copy.YOURE_WELCOME, "SMALL_TALK"))
+        waiting = (
+            intake
+            or state.get("awaiting_purchase_choice")
+            or state.get("awaiting_write_address")
+            or state.get("awaiting_write_date")
+            or state.get("slot_state") == S_ORDER_AWAITING_IDENTIFIER
+        )
+        if intents.GREETING_ONLY.search(probe):
+            # "Alô" / "Xin chào" on its own is a greeting, not an unclear turn (realistic-call review 2026-11-17)
+            return _at("GREETING", _reply(copy.HELLO_BACK, "SMALL_TALK"))
+        if not waiting and intents.BARE_ACK.search(probe):
+            # "ok" / "yes" with no question pending: acknowledged, never a clarification
+            return _at("ACKNOWLEDGED", _reply(copy.ACKNOWLEDGED, "SMALL_TALK"))
         if intents.RMA_STATUS.search(probe):
             reply = await self._escalate(state, text, "COMPLEX_EXCEPTION", "NORMAL", spoken=copy.RMA_STATUS_HANDOFF)
             return _at("RMA_STATUS", reply)
+        choices = state.pop("awaiting_purchase_choice", None)
+        asked_for = set(product_categories_in(probe))
+        if choices and asked_for and not asked_for & {p.get("category") for p in choices}:
+            # "the Panasonic air conditioner" after a list of washers is a new request, not one of the washers
+            # (live log 2026-11-20 had picked the Panasonic washer)
+            choices = None
+        if choices:
+            # "Which model would you like?" -> "the 55-inch one" / "the second" / "TV-SAM-43"
+            picked = _narrow_products(choices, probe)
+            if len(picked) == 1:
+                reply, products = await self._purchase(state, text, probe, chosen=picked)
+                return _at("PURCHASE_CHOICE", reply, products=[p["sku"] for p in products])
+        if intents.purchase_request(probe, products_in_context=bool(state.get("last_products"))):
+            reply, products = await self._purchase(state, text, probe)
+            return _at("PURCHASE_REQUEST", reply, products=[p["sku"] for p in products])
+        if intents.PURCHASE_BARE.search(probe) and not state.get("last_products"):
+            # "I want to buy" / "Tôi muốn mua" with nothing named: ask what, never "what would you like to do?"
+            # (scenario review 2026-11-20)
+            return _at("PURCHASE_WHAT", _reply(copy.PURCHASE_WHAT, "CLARIFICATION", topic="your purchase"))
 
         topic = intents.opd_topic(probe)
         if topic is not None:
@@ -227,7 +324,9 @@ class DialogueManager:
 
         if state.get("awaiting_write_address"):
             pending_address = state.pop("awaiting_write_address")
-            address = intents.new_address_in(probe) or (probe.strip() if intents.ADDRESS_SHAPE.search(probe) else None)
+            address = _caller_address(bare=True) or intents.new_address_in(probe)
+            if address is None and current_locale.get() != VI and intents.ADDRESS_SHAPE.search(probe):
+                address = probe.strip()
             if address:
                 reply = await self._preview_write(
                     state, "AddressChange", pending_address["order_code"], text, probe=f"address to {address}"
@@ -255,12 +354,47 @@ class DialogueManager:
         if symptom and (intents.WASHER_CONTEXT.search(probe) or symptom == "SPIN_CYCLE_ERROR_E4" or washer_intake):
             return _at("DIAGNOSIS_START", await self._start_diagnosis(state, text, symptom), symptom=symptom)
         if intake and not intents.order_code_in(probe) and intents.policy_category(probe) is None:
+            label = str(intake.get("label") or "appliance")
+            # the answer names the fault, or points back to it ("as I said earlier"): say what was understood
+            fault = intents.fault_in(probe) or (
+                self._recent_fault(state) if intents.REFERS_BACK.search(probe) else None
+            )
+            if fault is not None:
+                return self._fault_offer(state, label, fault, topic=intake.get("topic"))
+            restated = intents.repair_request(probe) or bool(intents.PRODUCT_PROBLEM.search(probe))
+            if (intents.unclear_text(probe) or restated) and not intake.get("asked_again"):
+                # "jsdlf" (log SES-07237101), or "I have some problems with my own TV" again (log SES-b084bbd8
+                # replay): no fault named yet, so ask once more before offering a technician
+                state["repair_intake"] = {**intake, "asked_again": True}
+                line = copy.repair_symptom_again(label) if restated else copy.repair_symptom_retry(label)
+                reply = _reply(line, "REPAIR_QUESTION", topic=intake.get("topic"))
+                return _at("REPAIR_INTAKE_RETRY", reply, product=label)
+            # the accepted request is a technician request for this product (live test 2026-11-15, K3)
+            if intents.DONT_KNOW.search(probe):
+                state["handoff_offered"] = "COMPLEX_EXCEPTION"
+                state["repair_offer"] = {"product": label, "about": None}
+                reply = _reply(copy.REPAIR_NO_DETAIL, "REPAIR_UNKNOWN_SYMPTOM", topic=intake.get("topic"))
+                return _at("REPAIR_NO_DETAIL", reply, product=label)
             # implementation choice: only the washer E4/spin tree is diagnosable by phone in Phase 1
             state["handoff_offered"] = "COMPLEX_EXCEPTION"
+            state["repair_offer"] = {"product": label, "about": None}
             reply = _reply(copy.DIAGNOSIS_UNKNOWN_SYMPTOM, "REPAIR_UNKNOWN_SYMPTOM", topic=intake.get("topic"))
             return _at("REPAIR_SYMPTOM", reply, product=intake.get("label"))
         if intents.vague_policy_question(probe):
             return _at("POLICY_TOPICS", _reply(copy.POLICY_TOPICS, "CAPABILITY_ANSWER", topic="VoxCom policies"))
+        fault = intents.fault_in(probe)
+        if (
+            fault is not None
+            and not intents.order_code_in(probe)
+            and intents.policy_category(probe) is None
+            and not intents.purchase_request(probe, products_in_context=False)
+        ):
+            # "the TV won't turn on", or "it is a Samsung and the screen is not going on" after the caller said the
+            # TV has a problem (log SES-b084bbd8, turns 4 and 12): no need to ask what is wrong
+            category = next(iter(product_categories_in(probe)), None) or self._recent_product(state)
+            if category is not None:
+                label = _PRODUCT_LABELS.get(category, "appliance")
+                return self._fault_offer(state, label, fault, topic=f"the {label} repair", code="REPAIR_FAULT")
         if intents.repair_request(probe):
             category = product_categories_in(probe)[0]
             label = _PRODUCT_LABELS.get(category, "appliance")
@@ -272,6 +406,35 @@ class DialogueManager:
             # No tool lists promotions; the model otherwise re-quotes a code from earlier turns (log SES-7c2df43a).
             reply = _reply(copy.VOUCHER_LIST_UNAVAILABLE, "CAPABILITY_ANSWER", topic="vouchers")
             return _at("VOUCHER_LIST", reply)
+
+        # --- realistic-call review 2026-11-17: fixed answers instead of "I didn't understand" ---------------------
+        no_catalog_or_policy = not product_categories_in(probe) and intents.policy_category(probe) is None
+        if intents.UNSUPPORTED_PRODUCT.search(probe) and not product_categories_in(probe):
+            return _at("UNSUPPORTED_PRODUCT", _reply(copy.UNSUPPORTED_PRODUCT, "CAPABILITY_ANSWER", topic="products"))
+        if intents.OPENING_HOURS.search(probe):
+            return _at("OPENING_HOURS", _reply(copy.CONTACT_HOURS, "CAPABILITY_ANSWER", topic="opening hours"))
+        if intents.OUT_OF_DOMAIN.search(probe) and no_catalog_or_policy and not intents.order_code_in(probe):
+            return _at("OUT_OF_DOMAIN", _reply(copy.OUT_OF_DOMAIN, "OUT_OF_DOMAIN"))
+        if intents.NOT_RECEIVED.search(probe) and intents.order_code_in(probe):
+            reply = await self._plan_and_run(state, text, planner=planner, is_current=is_current)
+            if _shows_delivered(reply.results) and reply.text:
+                # the records say delivered, the caller says not: an apology and a request for staff to check it
+                state["handoff_offered"] = "COMPLEX_EXCEPTION"
+                reply.text = f"{copy.COMPLAINT_SORRY_PREFIX} {reply.text} {copy.NOT_RECEIVED_OFFER}"
+                reply.voice = speakable(reply.text)
+                return _at("NOT_RECEIVED", reply, order_code=intents.order_code_in(probe))
+            return reply
+        if intents.COMPLAINT.search(probe):
+            order_code = intents.order_code_in(probe) or state.get("active_order_id")
+            if not order_code:
+                # "the delivery is so late, I'm upset": an apology, the order code is asked, a complaint is offered
+                state["handoff_offered"] = "COMPLEX_EXCEPTION"
+                return _at("COMPLAINT", _reply(copy.COMPLAINT_SORRY, "CLARIFICATION", topic="your complaint"))
+            reply = await self._plan_and_run(state, text, planner=planner, is_current=is_current)
+            if reply.outcome not in {"STALE_DISCARDED", "DEPENDENCY_UNAVAILABLE"} and reply.text:
+                reply.text = f"{copy.COMPLAINT_SORRY_PREFIX} {reply.text}"
+                reply.voice = f"{speakable(copy.COMPLAINT_SORRY_PREFIX)} {reply.voice}"
+            return _at("COMPLAINT", reply, order_code=order_code)
         return await self._plan_and_run(state, text, planner=planner, is_current=is_current)
 
     # ------------------------------------------------------------------ model-planned reads
@@ -290,7 +453,9 @@ class DialogueManager:
                 return TurnReply("", "", "DEPENDENCY_UNAVAILABLE")
             try:
                 raw = await planner.plan_turn(
-                    user_text=text, history=tuple(state.get("history", ())), available_tools=TOOLS
+                    user_text=_planner_words(planner, text),
+                    history=tuple(state.get("history", ())),
+                    available_tools=TOOLS,
                 )
             except Exception as exc:  # the boundary logs and reports the provider failure
                 return TurnReply("", "", "DEPENDENCY_UNAVAILABLE", provider_error=exc)
@@ -298,6 +463,12 @@ class DialogueManager:
                 return TurnReply("", "", "STALE_DISCARDED")
             note = getattr(raw, "note", None)
             plans, route = _normalise(raw), "MODEL_PLAN"
+            if any(plan.name == "escalate_to_human" for plan in plans) and not intents.HUMAN.search(text):
+                # A handoff is recorded only when the caller asks for a person (fixed rule) or accepts an offer;
+                # a model-planned one on "no" or "no thank you" made duplicate tickets (log SES-b084bbd8).
+                plans = [plan for plan in plans if plan.name != "escalate_to_human"]
+                logger.info("model-planned handoff dropped: the caller did not ask for a person")
+            plans = _split_policy_reads(plans, text)
             if not plans:
                 return await self._no_tool(state, text, is_current=is_current, note=note)
             plans, completed = _complete_order_reads(plans, text, active_order=state.get("active_order_id"))
@@ -338,6 +509,13 @@ class DialogueManager:
                     completed.append(
                         f"apply_voucher for {voucher.arguments.get('voucher_code')} added: the caller named it"
                     )
+            if intents.VOUCHER_CODE_IN_TEXT.search(text) and any(plan.name == "apply_voucher" for plan in plans):
+                # "Does VOXCOM_TET_500K still work?" is answered by the voucher check; the voucher clause read in
+                # full before it buried the answer (live test 2026-11-15, D3)
+                kept = [plan for plan in plans if plan.name != "retrieve_policy_clauses"]
+                if len(kept) < len(plans):
+                    completed.append("retrieve_policy_clauses dropped: the voucher check answers the question")
+                    plans = kept
             return await self._run_plans(
                 state, text, plans, route=route, is_current=is_current, completed=completed or None, model_note=note
             )
@@ -380,6 +558,16 @@ class DialogueManager:
                 category=category,
                 model_note=note,
             )
+        if (
+            note
+            and self.flags.reply_style == "natural"
+            and check_small_talk(clean(note)) is None
+            and not intents.EXPLICIT_LOOKUP.search(text)
+            and not (product_categories_in(text) and intents.BROWSE_WORDS.search(text))
+        ):
+            # The model chose to ask or answer briefly and nothing in the turn names a lookup: its reply is kept
+            # rather than replaced by the keyword planner's guess (log SES-b084bbd8, turns 2-3 listed TVs instead).
+            return _at("CLARIFY", self._clarify(state), model_note=note)
         fallback = _normalise(await _KEYWORD_PLANNER.plan_turn(user_text=text, history=(), available_tools=TOOLS))
         if fallback:
             return await self._run_plans(
@@ -388,7 +576,91 @@ class DialogueManager:
         if intents.VOUCHER_LIST.search(text) and not intents.VOUCHER_CODE_IN_TEXT.search(text):
             reply = _reply(copy.VOUCHER_LIST_UNAVAILABLE, "CAPABILITY_ANSWER", topic="vouchers")
             return _at("CAPABILITY", reply, model_note=note)
+        follow_up = self._follow_up_plan(state, text)
+        if follow_up:
+            # "When will it arrive?" after an order was read, "What about LG?" after TVs were listed
+            # (realistic-call review 2026-11-17)
+            return await self._run_plans(
+                state, text, follow_up, route="FOLLOW_UP", is_current=is_current, model_note=note
+            )
         return _at("CLARIFY", self._clarify(state), model_note=note)
+
+    @staticmethod
+    def _follow_up_plan(state: Mapping[str, Any], text: str) -> list[PlannedToolCall]:
+        """A short follow-up that leans on the order or the products of the previous turns."""
+        order = state.get("active_order_id")
+        if order and _DELIVERY_FOLLOW_UP.search(text):
+            return [PlannedToolCall("track_shipment_status", {"order_code": order, "tracking_code": None}, "follow-up")]
+        brands = brands_in(text)
+        recent = [p for p in state.get("last_products") or () if p.get("category")]
+        if brands and recent and not product_categories_in(text):
+            arguments = {"category": recent[0]["category"], "brand": brands[0], "max_price_vnd": None, "keyword": None}
+            return [PlannedToolCall("search_catalog", arguments, "follow-up")]
+        if recent and DETAILS_ASK.search(text):
+            # "tell me more about them" / "Bạn có thông tin chi tiết về sản phẩm không?" after a list: the recorded
+            # attributes of the models just read out (scenario review 2026-11-20)
+            same = [p["sku"] for p in recent if p["category"] == recent[0]["category"]]
+            skus = list(dict.fromkeys(same))[:3]
+            if len(skus) >= 2:
+                return [PlannedToolCall("compare_products", {"skus": skus}, "follow-up")]
+            if len(skus) == 1:
+                # one model read out: the comparison takes two or more, so its own catalog row (and specs)
+                arguments = {
+                    "category": recent[0]["category"],
+                    "brand": None,
+                    "max_price_vnd": None,
+                    "keyword": skus[0],
+                }
+                return [PlannedToolCall("search_catalog", arguments, "follow-up")]
+        return []
+
+    async def _natural_wording(self, state: Mapping[str, Any], reply: TurnReply, *, text: str, planner: Any) -> None:
+        """Let the model word an answered read, or its own small talk, when the output guard allows it.
+
+        Only answers the model planned (or the planner fallbacks) are reworded; every line the design fixes
+        verbatim (refusals, out-of-domain admission, OPD fallbacks, handoff, verification, write previews,
+        diagnosis) keeps its wording. A rejected or failed wording leaves the draft, and the log says why.
+        """
+        codes = {item.get("code") for item in reply.route}
+        if reply.outcome == "CLARIFICATION" and "CLARIFY" in codes:
+            note = next((item["model_note"] for item in reply.route if item.get("model_note")), None)
+            if not note:
+                return
+            spoken = clean(note)
+            reason = check_small_talk(spoken)
+            if reason is None:
+                reply.text, reply.voice = spoken, speakable(spoken)
+                reply.route.append({"code": "MODEL_WORDING", "kind": "small_talk"})
+            else:
+                reply.route.append({"code": "MODEL_WORDING_REJECTED", "kind": "small_talk", "reason": reason})
+            return
+        composer = getattr(planner, "compose_reply", None)
+        if (
+            composer is None
+            or reply.outcome != "ANSWERED"
+            or reply.write is not None
+            or not reply.results
+            or not codes & _WORDED_ROUTES
+            or codes & {"WRITE_DROPPED", "PURCHASE_REQUEST"}
+        ):
+            return
+        draft = reply.text
+        facts = facts_json(reply.results)
+        messages = compose_messages(text, history_tail(state.get("history", ())), facts, draft)
+        try:
+            raw = await asyncio.wait_for(composer(system=COMPOSE_PROMPT, messages=messages), _COMPOSE_TIMEOUT_S)
+        except Exception as exc:  # the draft is always a correct answer; wording is optional
+            logger.info("reply wording unavailable", extra={"error": type(exc).__name__})
+            reason = f"{type(exc).__name__}: {exc}" if type(exc).__name__ == "EmptyWording" else type(exc).__name__
+            reply.route.append({"code": "MODEL_WORDING_FAILED", "reason": reason[:160]})
+            return
+        spoken = clean(raw)
+        reason = check_composed(spoken, draft=draft, facts=facts, user_text=text)
+        if reason is not None:
+            reply.route.append({"code": "MODEL_WORDING_REJECTED", "kind": "answer", "reason": reason, "draft": draft})
+            return
+        reply.text, reply.voice = spoken, speakable(spoken)
+        reply.route.append({"code": "MODEL_WORDING", "kind": "answer", "draft": draft})
 
     def _slot_fill_plan(self, state: Mapping[str, Any], text: str) -> list[PlannedToolCall]:
         """After "Could you please tell me your order code?", a bare code re-issues the order reads."""
@@ -446,6 +718,15 @@ class DialogueManager:
                     code = result.internal.get("_order_code", "")
                     text_out = text_out.replace(copy.order_out_of_scope_full(code), copy.ORDER_OUT_OF_SCOPE)
                     voice_out = speakable(text_out)
+        shown: list[dict[str, Any]] = []
+        for result in results:
+            if result.ok and result.name == "search_catalog":
+                shown.extend(_product_rows(result.envelope.get("results") or []))
+            elif result.ok and result.name == "compare_products":
+                category = result.envelope.get("category")
+                shown.extend(_product_rows(result.envelope.get("products") or [], category=category))
+        if shown:  # what "I'll take it" or "buy the Samsung" refers to on a later turn
+            state["last_products"] = _unique_products(shown)[:5]
         for result in results:
             if result.ok and result.name in {"lookup_order_details", "track_shipment_status"}:
                 code = (result.envelope.get("order") or result.envelope.get("shipment") or {}).get("order_code")
@@ -465,6 +746,35 @@ class DialogueManager:
             evidence=rendered.evidence,
             topic=rendered.topic,
         )
+
+    def _fault_offer(
+        self, state: dict[str, Any], label: str, fault: tuple[str, str], *, topic: Any, code: str = "REPAIR_SYMPTOM"
+    ) -> TurnReply:
+        fault_code, phrase = fault
+        state["handoff_offered"] = "COMPLEX_EXCEPTION"
+        state["repair_offer"] = {"product": label, "about": phrase.format(product=label), "fault": fault_code}
+        reply = _reply(copy.repair_fault_offer(label, phrase, fault_code), "REPAIR_UNKNOWN_SYMPTOM", topic=topic)
+        return _at(code, reply, product=label, fault=fault_code)
+
+    @staticmethod
+    def _recent_messages(state: Mapping[str, Any], count: int = 4) -> list[Mapping[str, Any]]:
+        return list(state.get("history", ()))[-count:][::-1]
+
+    def _recent_product(self, state: Mapping[str, Any]) -> str | None:
+        """The product the last few turns were about ("it is a Samsung and..." after "my TV has a problem")."""
+        for item in self._recent_messages(state):
+            found = product_categories_in(str(item.get("content", "")))
+            if found:
+                return found[0]
+        return None
+
+    def _recent_fault(self, state: Mapping[str, Any]) -> tuple[str, str] | None:
+        for item in self._recent_messages(state, count=12):
+            if item.get("role") == "user":
+                found = intents.fault_in(str(item.get("content", "")))
+                if found:
+                    return found
+        return None
 
     def _clarify(self, state: dict[str, Any]) -> TurnReply:
         state["clarifications"] = int(state.get("clarifications", 0)) + 1
@@ -530,7 +840,14 @@ class DialogueManager:
     # ------------------------------------------------------------------ handoff
 
     async def _escalate(
-        self, state: dict[str, Any], text: str, trigger: str, priority: str, *, spoken: str | None = None
+        self,
+        state: dict[str, Any],
+        text: str,
+        trigger: str,
+        priority: str,
+        *,
+        spoken: str | None = None,
+        line_for: Callable[[str], str] | None = None,
     ) -> TurnReply:
         result = await self.middleware.handle(
             self._context(state, text), "escalate_to_human", {"trigger_reason": trigger, "priority": priority}
@@ -545,6 +862,8 @@ class DialogueManager:
             )
         rendered = render_results([result], user_text=text)
         line = spoken if (spoken and result.ok) else rendered.text
+        if line_for is not None and result.ok:
+            line = line_for(str(result.envelope.get("ticket_number", "")))
         return TurnReply(
             line,
             speakable(line),
@@ -553,6 +872,130 @@ class DialogueManager:
             topic=None,
             plans=[PlannedToolCall("escalate_to_human", {"trigger_reason": trigger, "priority": priority})],
         )
+
+    # ------------------------------------------------------------------ purchase requests (staff only)
+
+    async def _purchase(
+        self, state: dict[str, Any], text: str, probe: str, *, chosen: list[dict[str, Any]] | None = None
+    ) -> tuple[TurnReply, list[dict[str, Any]]]:
+        """Record a purchase request for VoxCom staff; the assistant never creates an order.
+
+        Out of scope by design (supervisor feedback 2026-09-21 and 2026-09-28): the product the caller chose is
+        looked up (read-only, same middleware), a named voucher is quoted, and both go into the handoff packet so
+        the specialist does not ask again.
+        """
+        results: list[ToolResult] = []
+        plans: list[PlannedToolCall] = []
+        products: list[dict[str, Any]] = []
+        if chosen:
+            products = chosen
+        elif state.get("customer_id"):
+            products = await self._purchase_products(state, text, probe, results, plans)
+        if len(products) > 1:
+            # Several models match ("I want to buy a Samsung TV"): read a short list and ask which one, so the
+            # sales ticket names the model instead of "one of ..." (realistic-call review 2026-11-17).
+            shown = products[:3]
+            state["last_products"] = shown
+            state["awaiting_purchase_choice"] = shown
+            line = copy.catalog_results_line(
+                [(copy.product_label(p["product_name"]), p["sku"], p["price_vnd"], "in_stock") for p in shown]
+            )
+            reply = _reply(f"{line} {copy.PURCHASE_WHICH_MODEL}", "CLARIFICATION", topic="your order request")
+            said = copy.catalog_results_line(
+                [
+                    (
+                        copy.product_voice_label(p["product_name"], p["product_name"]),
+                        p["sku"],
+                        p["price_vnd"],
+                        "in_stock",
+                    )
+                    for p in shown
+                ]
+            )
+            reply.voice = speakable(f"{said} {copy.PURCHASE_WHICH_MODEL}")
+            reply.results, reply.plans = results, plans
+            return reply, shown
+        voucher_note = ""
+        code = intents.VOUCHER_CODE_IN_TEXT.search(probe)
+        if code and len(products) == 1:
+            product = products[0]
+            arguments = {
+                "voucher_code": code.group(0).upper(),
+                "order_value_vnd": product["price_vnd"],
+                "category": product["category"],
+            }
+            quote = await self.middleware.handle(self._context(state, text), "apply_voucher", arguments)
+            results.append(quote)
+            plans.append(PlannedToolCall("apply_voucher", arguments))
+            if quote.ok:
+                price = product["price_vnd"] - int(quote.envelope.get("discount_vnd", 0))
+                voucher_note = f"; with {arguments['voucher_code']} {price:,} VND"
+            else:
+                voucher_note = f"; voucher {arguments['voucher_code']} does not apply"
+        if len(products) == 1:
+            product = products[0]
+            spoken_product = f"the {copy.product_label(product['product_name'])}"
+            detail = f"{product['product_name']} ({product['sku']}), {product['price_vnd']:,} VND{voucher_note}"
+        elif products:
+            spoken_product = None
+            detail = "one of " + ", ".join(f"{p['product_name']} ({p['sku']})" for p in products)
+        else:
+            spoken_product = None
+            detail = "product not identified yet"
+        state["recommendation"] = f"Purchase request for staff (the assistant does not place orders): {detail}"
+        reply = await self._escalate(
+            state,
+            text,
+            "CUSTOMER_REQUESTED_ESCALATION",
+            "NORMAL",
+            line_for=lambda ticket: copy.purchase_handoff(ticket, spoken_product),
+        )
+        if reply.outcome == "NEEDS_VERIFICATION":
+            return reply, products
+        reply.results = [*results, *reply.results]
+        reply.plans = [*plans, *reply.plans]
+        return reply, products
+
+    async def _purchase_products(
+        self,
+        state: dict[str, Any],
+        text: str,
+        probe: str,
+        results: list[ToolResult],
+        plans: list[PlannedToolCall],
+    ) -> list[dict[str, Any]]:
+        """The product(s) the caller means: named in this turn, else the ones just discussed."""
+        recent: list[dict[str, Any]] = _unique_products(state.get("last_products") or [])
+        brands = set(brands_in(probe))
+        named_kinds = product_categories_in(probe)
+        if named_kinds:
+            # "a Panasonic air conditioner" right after washers were discussed: only products of the kind named
+            recent = [p for p in recent if p["category"] in named_kinds]
+        if brands and recent:
+            named = [p for p in recent if p["brand"] in brands]
+            if named:
+                return _narrow_products(named, probe)
+        if not brands and (recent or not named_kinds):
+            return _narrow_products(recent, probe)
+        categories = named_kinds or tuple({p["category"] for p in recent}) or ("TV_AV",)
+        size = re.search(r"\b(\d{2})(?:[\s-]*(?:inch|in\b|\"))", probe, re.IGNORECASE)
+        found: list[dict[str, Any]] = []
+        for brand in sorted(brands) or [None]:
+            arguments = {
+                "category": categories[0],
+                "brand": brand,
+                "max_price_vnd": None,
+                "keyword": f"{size.group(1)} inch" if size else None,
+            }
+            result = await self.middleware.handle(self._context(state, text), "search_catalog", arguments)
+            results.append(result)
+            plans.append(PlannedToolCall("search_catalog", arguments))
+            if result.ok:
+                found.extend(_product_rows(result.envelope.get("results") or []))
+        found = _narrow_products(_prefer_named_kind(_unique_products(found), probe), probe)
+        if found:
+            state["last_products"] = found[:5]
+        return found
 
     # ------------------------------------------------------------------ writes (record-only in Phase 1)
 
@@ -570,9 +1013,7 @@ class DialogueManager:
             return self._needs_verification(state, text)
         if intent == "Reschedule" and target is None:
             state["awaiting_write_date"] = {"order_code": order_code}
-            return _reply(
-                "Which day would you like the delivery moved to?", "NEEDS_DATE", topic=f"the change to {order_code}"
-            )
+            return _reply(copy.NEEDS_DATE, "NEEDS_DATE", topic=f"the change to {order_code}")
         reversal_of = state.get("last_completed_action") if intent == "Reversal" else None
         outcome = await self.writes.preview(
             session_id=state["session_id"],
@@ -581,9 +1022,7 @@ class DialogueManager:
             order_code=order_code,
             target_date=target,
             # the new address is stored masked, like every value in the stores ("PostgreSQL (masked values only)")
-            new_address=intents.new_address_in(probe or text) and pii.mask(intents.new_address_in(probe or text))
-            if intent == "AddressChange"
-            else None,
+            new_address=_masked_address(probe or text) if intent == "AddressChange" else None,
             reversal_of=reversal_of,
         )
         if intent == "AddressChange" and outcome.kind == "NEEDS_ADDRESS":
@@ -603,16 +1042,12 @@ class DialogueManager:
                 observations=observations,
             )
         if outcome.kind == "OPD_03":
-            escalation = await self.middleware.handle(
-                self._context(state, text),
-                "escalate_to_human",
-                {"trigger_reason": "COMPLEX_EXCEPTION", "priority": "NORMAL"},
-            )
+            # A shipped order can no longer be cancelled (owner decision 2026-11-20, Clause 5.3): the caller is told so,
+            # offered refusal at delivery and pointed to the return policy; nothing is recorded, no one steps in.
             return _reply(
                 outcome.spoken,
                 "OPD_FALLBACK",
                 topic=f"your order {order_code}",
-                results=[escalation],
                 write=outcome,
                 observations=[*observations, {"event_type": "OPD_FALLBACK", "opd": "OPD-03"}],
             )
@@ -812,6 +1247,39 @@ class DialogueManager:
 
 
 _KEYWORD_PLANNER = KeywordPlanner()
+
+
+def _planner_words(planner: Any, text: str) -> str:
+    """A language model reads the caller's own words (Vietnamese included); the keyword planner reads the gloss."""
+    provider = getattr(planner, "provider", planner)
+    if isinstance(provider, KeywordPlanner):
+        return text
+    return caller_words.get() or text
+
+
+def _caller_address(*, bare: bool = False) -> str | None:
+    """When the rules read a gloss (a Vietnamese call, or Vietnamese words in an English one) the new address comes
+    from the caller's own masked words: the gloss drops street names ("12 Nguyễn Huệ, Quận 1" -> "12 1")."""
+    words = caller_words.get()
+    if not words:
+        return None
+    if current_locale.get() == VI:
+        return intents.vi_address_in(words, bare=bare)
+    address = intents.new_address_in(words) or intents.vi_address_in(words, bare=bare)
+    if address is None and bare and intents.ADDRESS_SHAPE.search(words):
+        address = words.strip()
+    return address
+
+
+def _masked_address(text: str) -> str | None:
+    address = _caller_address() or intents.new_address_in(text)
+    return pii.mask(address) if address else None
+
+
+_WORDED_ROUTES = frozenset(
+    {"MODEL_PLAN", "KEYWORD_FALLBACK", "POLICY_FALLBACK", "SLOT_FILL", "RESUMED_REQUEST", "FOLLOW_UP"}
+)
+_COMPOSE_TIMEOUT_S = 6.0  # past this the draft is spoken
 _ORDER_TOOLS = ("lookup_order_details", "track_shipment_status")
 _ORDER_WORDS = re.compile(
     r"\b(?:orders?|where|track\w*|deliver\w*|arriv\w*|package|parcel|shipment|shipping|eta|status|bought|purchase\w*)\b",
@@ -891,6 +1359,7 @@ def _leaves_diagnosis(probe: str, stage: Any) -> bool:
         or intents.write_intent(probe)
         or intents.opd_topic(probe)
         or intents.VOUCHER_CODE_IN_TEXT.search(probe)
+        or intents.purchase_request(probe)
     ):
         return True
     other_products = set(product_categories_in(probe)) - {"WASHING_MACHINE"}
@@ -923,6 +1392,111 @@ def _normalise(raw: PlannedToolCall | Sequence[PlannedToolCall] | None) -> list[
     if isinstance(raw, PlannedToolCall):
         return [raw]
     return list(raw)[:MAX_TOOL_CALLS_PER_TURN]
+
+
+def _split_policy_reads(plans: list[PlannedToolCall], text: str) -> list[PlannedToolCall]:
+    """One clause search per policy topic the caller named.
+
+    "What is the warranty ... and can I return it ...?" was one search over every category, and its top three were
+    all warranty clauses: the return clause (4.1) never reached the answer (live test 2026-11-15, B1).
+    """
+    topics = [name for name, pattern in intents.POLICY_TOPIC.items() if pattern.search(text)]
+    reads = [plan for plan in plans if plan.name == "retrieve_policy_clauses"]
+    if len(topics) < 2 or len(reads) != 1:
+        return plans
+    if {str(plan.arguments.get("category")) for plan in reads} >= set(topics):
+        return plans
+    room = MAX_TOOL_CALLS_PER_TURN - (len(plans) - 1)
+    # the caller's own words: the model's query had dropped "Samsung", so the brand rule could not apply
+    query = text.strip()[:300] or str(reads[0].arguments.get("query") or "")
+    split = [
+        PlannedToolCall(name="retrieve_policy_clauses", arguments={"query": query, "category": topic})
+        for topic in topics[: max(1, room)]
+    ]
+    return [plan for plan in plans if plan.name != "retrieve_policy_clauses"] + split
+
+
+def _unique_products(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One row per SKU: a search and a comparison of the same TVs listed each twice, so "I'll take the LG" matched
+    two rows and the request named no product (live test 2026-11-15, I2)."""
+    seen: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        seen.setdefault(str(row["sku"]), dict(row))
+    return list(seen.values())
+
+
+# "When will it arrive?" / "Where is it now?" with an order already read in the call
+_DELIVERY_FOLLOW_UP = re.compile(
+    r"\b(?:when|arrive|arriving|arrival|deliver(?:ed|y)?|where|status|late|delayed|ship(?:ped|ping)?)\b", re.I
+)
+
+_ORDINALS = (
+    (re.compile(r"\b(?:first|1st|number\s+one)\b", re.I), 0),
+    (re.compile(r"\b(?:second|2nd|number\s+two)\b", re.I), 1),
+    (re.compile(r"\b(?:third|3rd|number\s+three)\b", re.I), 2),
+)
+_SIZE_WORD = re.compile(r"\b(\d{2})(?:[\s-]*(?:inch|in\b|\"))", re.I)
+# A capacity the caller names ("the 9 kg one", "1.5 HP", "máy lạnh 1 ngựa", "tủ lạnh 380 lít"), in a canonical unit.
+_CAPACITY = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(kg|hp|ngựa|l|lít|lit|liters?|litres?)(?!\w)", re.I)
+_UNIT = {"kg": "kg", "hp": "hp", "ngựa": "hp"}
+
+
+def _capacities(text: str) -> set[tuple[float, str]]:
+    return {(float(n.replace(",", ".")), _UNIT.get(u.lower(), "l")) for n, u in _CAPACITY.findall(text)}
+
+
+_TV_WORD = re.compile(r"\b(?:tvs?|televisions?)\b", re.I)
+
+
+def _prefer_named_kind(products: list[dict[str, Any]], probe: str) -> list[dict[str, Any]]:
+    """A caller asking for a TV means a TV, not the soundbar in the same TV_AV category."""
+    if _TV_WORD.search(probe):
+        tvs = [p for p in products if _TV_WORD.search(p["product_name"])]
+        if tvs:
+            return tvs
+    return products
+
+
+def _narrow_products(products: Sequence[dict[str, Any]], probe: str) -> list[dict[str, Any]]:
+    """The model(s) the caller singles out among ``products`` (SKU, screen size, ordinal, cheapest, brand)."""
+    rows = list(products)
+    if len(rows) <= 1:
+        return rows
+    named = [p for p in rows if re.search(rf"\b{re.escape(p['sku'])}\b", probe, re.I)]
+    if named:
+        return named
+    brands = set(brands_in(probe))
+    if brands:
+        rows = [p for p in rows if p["brand"] in brands] or rows
+    size = _SIZE_WORD.search(probe) or re.search(r"^\s*(?:the\s+)?(\d{2})\s*(?:one)?\s*[.?!]?\s*$", probe)
+    if size:
+        rows = [p for p in rows if re.search(rf"\b{size.group(1)}(?:[\s-]*inch|\b)", p["product_name"], re.I)] or rows
+    wanted = _capacities(probe)
+    if wanted:
+        rows = [p for p in rows if wanted & _capacities(p["product_name"])] or rows
+    if len(rows) > 1:
+        if re.search(r"\bcheap(?:est|er)\b|\blowest\s+price\b", probe, re.I):
+            return [min(rows, key=lambda p: p["price_vnd"])]
+        if re.search(r"\b(?:most\s+expensive|priciest|dearest)\b", probe, re.I):
+            return [max(rows, key=lambda p: p["price_vnd"])]
+        for pattern, index in _ORDINALS:
+            if pattern.search(probe) and index < len(products):
+                return [list(products)[index]]
+    return rows
+
+
+def _product_rows(rows: Sequence[Mapping[str, Any]], *, category: str | None = None) -> list[dict[str, Any]]:
+    return [
+        {
+            "sku": str(row["sku"]),
+            "product_name": str(row.get("product_name", row["sku"])),
+            "brand": str(row.get("brand", "")),
+            "category": str(row.get("category") or category or ""),
+            "price_vnd": int(row.get("price_vnd", 0)),
+        }
+        for row in rows
+        if row.get("sku")
+    ]
 
 
 def _summary(state: Mapping[str, Any], text: str) -> str:

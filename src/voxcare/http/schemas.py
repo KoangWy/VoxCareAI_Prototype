@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -19,6 +21,11 @@ class SessionCreateRequest(BaseModel):
 
     verified: bool = True
     fixture_session_id: str | None = Field(default=None, max_length=64)
+    # The caller's number (E.164, "+84..."): the opening is said in the language it suggests. Not stored.
+    caller_number: str | None = Field(default=None, max_length=32)
+    # The language of the page a web chat starts from (the VoxCom shop is Vietnamese). Like the number it only picks
+    # the opening; the visitor's own words still decide the conversation language. Wins over the number.
+    locale_hint: Literal["vi-VN", "en-US"] | None = None
 
 
 __all__ = ["HandoffRequest", "SessionCreateRequest", "TextTurnRequest"]

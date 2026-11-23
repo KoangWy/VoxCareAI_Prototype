@@ -1,7 +1,7 @@
 import {
   LocalVad, VAD_DEFAULTS, VAD_TUNABLE_KEYS, VAD_TUNING_BOUNDS, sanitizeVadConfig,
   callbackIsCurrent, startMessage, submitSupportRequest, supportRequestEnabled,
-  ttfaLabel, voiceAvailability, routeVadOnset,
+  ttfaLabel, voiceAvailability, routeVadEvent, micFrameIsEcho,
 } from './vad.js';
 import {
   createPlaybackState, onAudioStart, onAudioEnd, stopPlayback as stopPlaybackState,
@@ -21,9 +21,11 @@ import {
 import { attachCapture, micErrorMessage, grantedConstraints } from './mic-capture-node.js';
 import { createResampler, createPcmBatcher, decodePcm16 } from './audio-format.js';
 import { createActivityView, renderActivity } from './activity-log.js';
+import { createReplySpeaker } from './reply-speaker.js';
 
 const $ = (id) => document.getElementById(id);
 const ui = {
+  language: $('call-language'),
   pill: $('session-pill'), state: $('conversation-state'), mic: $('mic-button'), micLabel: $('mic-label'),
   micHelp: $('mic-help'), transcript: $('transcript-box'), answerCard: $('answer-card'), answer: $('answer-text'),
   evidence: $('evidence-list'), error: $('error-banner'), providers: $('provider-list'), sessionId: $('session-id'),
@@ -34,6 +36,7 @@ const ui = {
   trace: $('trace-list'), ttfa: $('ttfa-value'), playback: $('playback-state'),
   activity: $('activity-list'), activityExport: $('activity-export'),
   settings: $('vad-settings'), settingsToggle: $('vad-settings-toggle'),
+  speakReplies: $('speak-replies'), speakStatus: $('speak-status'),
 };
 
 // --- session token (VoxCare-Session-Token, issued by POST /api/sessions) ---
@@ -121,6 +124,10 @@ let socket = null;
 let mediaStream = null;
 let audioContext = null;
 let captureHandle = null;
+// The voice connection the live capture sends for. A reconnect (resumeVoice) starts a new generation while the
+// capture keeps running, so the capture reads this binding on every frame instead of the generation it was
+// attached under: a capture that kept its first generation would drop every frame after a reconnect (a deaf call).
+let captureBinding = null;
 let micResampler = null;
 let micBatcher = null;
 let isRecording = false;
@@ -287,6 +294,8 @@ function setMicBusy(busy, label) {
 
 // --- providers / turn rendering (textContent only, never innerHTML) ---
 function renderProviders(providers = {}) {
+  ttsConfigured = Boolean(providers.tts?.configured);
+  renderSpeakAvailability(providers.tts);
   const entries = [providers.asr, providers.conversation, providers.conversation_fallback, providers.tts].filter(Boolean);
   ui.providers.replaceChildren(...entries.map((provider) => {
     const item = document.createElement('li');
@@ -541,6 +550,12 @@ function applyEffects(effects) {
         addTrace('Recovery choices available', 'finish · retry · request support');
         refreshActivity();
         break;
+      case 'hide-actions':
+        ui.actions.hidden = true;
+        if (ui.error.dataset.kind !== 'configuration') clearError();
+        addTrace('Recovery choices withdrawn', 'the turn was sent after silence');
+        refreshActivity();
+        break;
       case 'render-turn':
         renderTurn(effect.result);
         ui.actions.hidden = true;
@@ -620,7 +635,12 @@ function handleMessage(message, capturedGeneration, capturedSessionId) {
         if (message.session?.session_id !== capturedSessionId) return;
         break;
       case 'voice_started':
+        showCallLanguage(message.locale);
         onVoiceStarted(capturedGeneration, capturedSessionId);
+        return;
+      case 'language_detected':
+        showCallLanguage(message.locale);
+        addTrace('Call language', `${languageName(message.locale)} · ${message.source === 'speech' ? "from the caller's first words" : 'default (first words gave no evidence)'}`);
         return;
       case 'transcript_partial':
       case 'transcript_final':
@@ -680,8 +700,9 @@ function onCaptureFrames(frames, capturedGeneration, capturedSessionId) {
       // Flag-aware barge-in: off = half-duplex gate (echo
       // dropped); semantic = graded guard stays, but a real onset during
       // playback sends with agent_speaking:true and keeps playing until
-      // the server's interrupt verdict.
-      const routed = routeVadOnset(vadEvent, { activeAudio: playback.activeAudio, nowMs, echoUntilMs: playback.echoUntilMs, bargeInMode: voice.bargeInMode });
+      // the server's interrupt verdict. vad_quiet always goes up (the
+      // server commits a spoken turn only after the caller's quiet).
+      const routed = routeVadEvent(vadEvent, { activeAudio: playback.activeAudio, nowMs, echoUntilMs: playback.echoUntilMs, bargeInMode: voice.bargeInMode });
       if (routed.action === 'send') sendControl(routed.event);
       else if (routed.action === 'drop-echo') {
         vad.reset();
@@ -691,6 +712,10 @@ function onCaptureFrames(frames, capturedGeneration, capturedSessionId) {
     }
   }
   if (!micResampler || !micBatcher) return;
+  if (micFrameIsEcho({ activeAudio: playback.activeAudio, nowMs, echoUntilMs: playback.echoUntilMs, bargeInMode: voice.bargeInMode })) {
+    micBatcher.reset();
+    return;
+  }
   for (const chunk of frames) {
     for (const batch of micBatcher.push(micResampler.process(chunk))) {
       if (socket.readyState === WebSocket.OPEN) socket.send(batch.buffer);
@@ -699,13 +724,21 @@ function onCaptureFrames(frames, capturedGeneration, capturedSessionId) {
 }
 
 async function attachAudioProcessor(capturedGeneration, capturedSessionId) {
-  if (!mediaStream || !audioContext || captureHandle) return;
+  if (!mediaStream || !audioContext) return;
+  // Rebind first: on a reconnect the capture is already attached and must send for the new connection.
+  captureBinding = { generation: capturedGeneration, sessionId: capturedSessionId };
+  if (captureHandle) {
+    addTrace('Microphone capture rebound', `generation ${capturedGeneration} · capture kept running`);
+    return;
+  }
   micResampler = createResampler(audioContext.sampleRate);
   micBatcher = createPcmBatcher();
   const handle = await attachCapture({
     audioContext,
     mediaStream,
-    onFrames: (frames) => onCaptureFrames(frames, capturedGeneration, capturedSessionId),
+    onFrames: (frames) => {
+      if (captureBinding) onCaptureFrames(frames, captureBinding.generation, captureBinding.sessionId);
+    },
   });
   if (!isTokenCurrent(mic, mic.token) && !isRecording) {
     handle.disconnect();
@@ -719,6 +752,16 @@ async function attachAudioProcessor(capturedGeneration, capturedSessionId) {
   if (handle.workletError) {
     addTrace('AudioWorklet unavailable', 'fell back to ScriptProcessor capture');
   }
+}
+
+function languageName(locale) {
+  if (locale === 'vi-VN') return 'Tiếng Việt';
+  if (locale === 'en-US') return 'English';
+  return 'Tự nhận diện · Auto-detect';
+}
+
+function showCallLanguage(locale) {
+  if (ui.language) ui.language.textContent = languageName(locale);
 }
 
 function onVoiceStarted(capturedGeneration, capturedSessionId) {
@@ -882,6 +925,8 @@ function measureClockResolution() {
 // --- mic start/stop state machine ---
 async function startMicrophone() {
   if (!micTransitionAllowed(mic)) return; // rapid-toggle race guard
+  replySpeaker.stop(); // the voice path speaks its own replies
+  greetingPending = false; // the server greets on the first voice start
   clearError();
   const capturedSessionId = session?.session_id;
   if (!capturedSessionId) return;
@@ -954,6 +999,7 @@ async function stopMicrophoneInternal(token, notifyServer = true) {
     try { captureHandle.disconnect(); } catch { /* already torn down */ }
     captureHandle = null;
   }
+  captureBinding = null;
   micResampler = null;
   micBatcher = null;
   if (mediaStream) { mediaStream.getTracks().forEach((track) => track.stop()); mediaStream = null; }
@@ -993,6 +1039,81 @@ async function stopMicrophone(notifyServer = true) {
 }
 
 // --- text + recovery + support ---
+// --- read typed replies aloud (server TTS of the reply actually given; no free text is synthesized) ---
+const SPEAK_PREF_KEY = 'voxcare.speakReplies';
+let ttsConfigured = false; // from /api/config; no request is made when no TTS provider is configured
+let ttsFailed = false; // a server refusal (503) stops further attempts until the page reloads
+
+function renderSpeakAvailability(tts) {
+  if (!ui.speakReplies || !ui.speakStatus) return;
+  const available = Boolean(tts?.configured) && !ttsFailed;
+  ui.speakReplies.disabled = !available;
+  if (!available && ui.speakStatus.dataset.error !== 'true') {
+    ui.speakStatus.textContent = tts ? 'Spoken replies need a configured TTS provider' : '';
+  } else if (available && ui.speakStatus.dataset.error !== 'true') {
+    ui.speakStatus.textContent = '';
+  }
+}
+let speechContext = null;
+const replySpeaker = createReplySpeaker({
+  getAudioContext: () => {
+    if (!speechContext) speechContext = new AudioContext();
+    return speechContext;
+  },
+  onState: (state) => {
+    if (!ui.speakStatus) return;
+    if (state === 'loading') ui.speakStatus.textContent = 'Preparing speech…';
+    else if (state === 'speaking') ui.speakStatus.textContent = 'Speaking…';
+    else if (ui.speakStatus.dataset.error !== 'true') ui.speakStatus.textContent = '';
+  },
+});
+
+function loadSpeakPreference() {
+  if (!ui.speakReplies) return;
+  try {
+    const saved = localStorage.getItem(SPEAK_PREF_KEY);
+    if (saved !== null) ui.speakReplies.checked = saved === 'true';
+  } catch { /* storage unavailable: keep the default (on) */ }
+}
+
+function saveSpeakPreference() {
+  if (!ui.speakReplies) return;
+  try { localStorage.setItem(SPEAK_PREF_KEY, String(ui.speakReplies.checked)); } catch { /* not persisted */ }
+  if (!ui.speakReplies.checked) replySpeaker.stop();
+}
+
+// The opening line (report §4.1.4: the assistant says it is automated). Shown when a session starts; spoken the
+// first time the caller opens the microphone (by the server) or clicks into the text box with read-aloud on.
+let greetingPending = false;
+
+function showGreeting() {
+  greetingPending = Boolean(session?.greeting);
+  if (!session?.greeting) return;
+  ui.answer.textContent = session.greeting;
+  ui.evidence.replaceChildren();
+  ui.answerCard.hidden = false;
+}
+
+function speakGreeting() {
+  if (!greetingPending || !session?.session_id) return;
+  if (!ui.speakReplies?.checked || !ttsConfigured || ttsFailed || isRecording) return;
+  greetingPending = false;
+  const url = `/api/sessions/${encodeURIComponent(session.session_id)}/turns/greeting/speech`;
+  replySpeaker.speak(url, authHeaders()).catch(() => { /* the greeting is on screen either way */ });
+}
+
+function speakTypedReply(result, capturedSessionId) {
+  if (!ui.speakReplies?.checked || !ttsConfigured || ttsFailed || !result?.turn_id || !result.spoken_text || isRecording) return;
+  if (ui.speakStatus) { ui.speakStatus.dataset.error = 'false'; ui.speakStatus.textContent = ''; }
+  const url = `/api/sessions/${encodeURIComponent(capturedSessionId)}/turns/${encodeURIComponent(result.turn_id)}/speech`;
+  replySpeaker.speak(url, authHeaders()).catch((error) => {
+    if (!ui.speakStatus) return;
+    ui.speakStatus.dataset.error = 'true';
+    ui.speakStatus.textContent = `Spoken reply unavailable (${error?.message || 'error'})`;
+    if (/^(?:PIPER|ELEVENLABS|TTS)_/.test(error?.message || '')) ttsFailed = true;
+  });
+}
+
 // One typed turn at a time: the text stays in the box until the reply arrives, so a second Enter used to send
 // the same turn again and the first one was discarded as superseded (activity logs of 2026-11-04).
 let textTurnInFlight = false;
@@ -1005,6 +1126,8 @@ async function sendText(event) {
   if (submit?.disabled) return; // Enter must honour the disabled state
   textTurnInFlight = true;
   submit?.setAttribute('aria-busy', 'true');
+  replySpeaker.stop(); // a new question ends the previous spoken reply
+  greetingPending = false;
   const capturedGeneration = generation;
   const capturedSessionId = session.session_id;
   clearError();
@@ -1020,6 +1143,7 @@ async function sendText(event) {
     if (result.binding_changed && session) { session.customer_id = result.customer_id; renderIdentity(); }
     ui.input.value = ''; // clear only after success
     renderTurn(result);
+    speakTypedReply(result, capturedSessionId);
   } catch (error) {
     if (!currentGuard(capturedGeneration, capturedSessionId)) return;
     showError(error?.message || 'The request could not be completed.');
@@ -1041,6 +1165,7 @@ function sendRecoveryAction(type) {
 }
 
 function clearConversation() {
+  replySpeaker.stop();
   ui.transcript.textContent = 'Your transcript will appear here.';
   ui.transcript.classList.add('placeholder');
   ui.answerCard.hidden = true;
@@ -1101,6 +1226,7 @@ async function resetSession() {
     ui.pill.textContent = 'Session active';
     ui.pill.className = 'pill online';
     clearConversation();
+    showGreeting();
     setState('Ready');
     renderProviders(config?.providers || {});
     addTrace('Session reset', 'new session scope; previous callbacks invalidated');
@@ -1178,6 +1304,7 @@ function initialize() {
       ui.pill.className = 'pill online';
       ui.ttfa.textContent = ttfaLabel();
       renderProviders(config.providers);
+      showGreeting();
       setState('Ready');
       refreshActivity();
     })
@@ -1202,6 +1329,9 @@ ui.mic.addEventListener('click', () => {
   else startMicrophone();
 });
 ui.form.addEventListener('submit', sendText);
+if (ui.speakReplies) ui.speakReplies.addEventListener('change', saveSpeakPreference);
+ui.input.addEventListener('focus', speakGreeting);
+loadSpeakPreference();
 ui.reset.addEventListener('click', resetSession);
 if (ui.identity) ui.identity.addEventListener('change', resetSession);
 ui.finish.addEventListener('click', () => sendRecoveryAction('manual_finish'));

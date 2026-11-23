@@ -31,7 +31,7 @@ ROUTE_TEXT: dict[str, str] = {
     "DIAGNOSIS_STEP": "Bounded diagnosis continues",
     "HUMAN_REQUEST": "Fixed rule: the caller asked for a human",
     "RMA_STATUS": "Fixed rule: repair-ticket status question (no read tool in Phase 1)",
-    "OPD_FALLBACK": "Fixed rule: open policy decision, the fallback line is the only permitted answer",
+    "OPD_FALLBACK": "Fixed rule: decided policy topic (OPD), answered with its fixed line",
     "WRITE_DATE": "Caller gave the new delivery date",
     "WRITE_REQUEST": "Fixed rule: change request detected (guarded write, preview first)",
     "DIAGNOSIS_START": "Fixed rule: product symptom detected, bounded diagnosis (at most 3 turns)",
@@ -51,7 +51,17 @@ ROUTE_TEXT: dict[str, str] = {
     "replaced by the new one",
     "KEYWORD_FALLBACK": "The conversation model's plan was missing or unusable: the offline keyword planner's plan "
     "runs instead",
+    "REPAIR_INTAKE_RETRY": "The answer to the symptom question was not readable: the question is asked once more",
+    "REPAIR_NO_DETAIL": "The caller could not describe the fault: a technician request is offered",
+    "PURCHASE_REQUEST": "Fixed rule: a purchase request; orders are placed by VoxCom staff, so the request is recorded "
+    "for them (the assistant creates no order)",
     "DIAGNOSIS_LEFT": "The caller made a new request instead of answering the diagnosis question: the diagnosis ends",
+    "REPAIR_FAULT": "Fixed rule: the caller described a product fault the phone diagnosis does not cover: "
+    "a technician request is offered",
+    "HANDOFF_OFFER_DECLINED": "Caller declined the offer: nothing was recorded",
+    "HANDOFF_OFFER_REPEATED": "The answer to the technician offer was neither yes nor no: the offer is asked again",
+    "CLOSING": "Caller ended the conversation: closing line, no tool",
+    "THANKS": "Caller said thanks: no tool",
     "VOUCHER_LIST": "Fixed rule: a request to list promotions (no tool lists them), the caller is told what can be "
     "checked instead",
 }
@@ -76,7 +86,7 @@ OUTCOME_LABELS: dict[str, str] = {
     "NEEDS_ORDER_ID": "Asked for the order code",
     "NEEDS_DATE": "Asked for the new date",
     "INSUFFICIENT_EVIDENCE": "No policy clause applies",
-    "OPD_FALLBACK": "Fallback line (open policy decision)",
+    "OPD_FALLBACK": "Fixed policy line (decided OPD)",
     "HANDOFF_REQUEST_RECORDED": "Human follow-up recorded",
     "CONFIRMATION_REQUESTED": "Asked to confirm a change",
     "WRITE_REQUEST_RECORDED": "Change request recorded, not executed",
@@ -97,6 +107,9 @@ OUTCOME_LABELS: dict[str, str] = {
     "REPAIR_UNKNOWN_SYMPTOM": "Offered a technician request",
     "UNCHANGED": "Already booked for that day: nothing to change",
     "NEEDS_ADDRESS": "Asked for the new address",
+    "OFFER_DECLINED": "Offer declined",
+    "CONVERSATION_CLOSED": "Conversation closed",
+    "SMALL_TALK": "Small talk",
 }
 
 _STATE_TEXT: dict[str, Any] = {
@@ -160,12 +173,13 @@ def outcome_label(outcome: str) -> str:
 # ---------------------------------------------------------------------------------------------- entries
 
 
-def session_entry(*, customer_id: str | None, verification_mode: str) -> dict[str, Any]:
+def session_entry(*, customer_id: str | None, verification_mode: str, greeting: str = "") -> dict[str, Any]:
     if customer_id:
         text = f"Session started for a verified caller ({customer_id}, simulated, OPD-04)"
     else:
         text = "Session started for an unverified caller: order data needs the verification step first"
-    return {"kind": "session", "summary": text, "steps": []}
+    steps = [step("reply", greeting, opening=True)] if greeting else []
+    return {"kind": "session", "summary": text, "steps": steps}
 
 
 def event_entry(summary: str, *steps: Mapping[str, Any]) -> dict[str, Any]:
@@ -193,14 +207,17 @@ def turn_entry(
         steps.append(step("input", f"Spoken order code normalised to {', '.join(normalized_codes)}"))
     if normalized_terms:
         steps.append(step("input", f"Misheard terms corrected: {', '.join(normalized_terms)}"))
+    small_talk_spoken = any(item.get("code") == "MODEL_WORDING" and item.get("kind") == "small_talk" for item in route)
     for item in route:
+        if str(item.get("code", "")).startswith("MODEL_WORDING"):
+            steps.append(wording_step(item))
+            continue
         steps.append(route_step(item))
         for fix in item.get("completed") or ():
             steps.append(step("input", f"Plan completed from the caller's words: {fix}"))
-        if item.get("model_note"):
-            note = pii.mask(" ".join(str(item["model_note"]).split()))
-            note = note if len(note) <= 240 else note[:239] + "…"
-            steps.append(step("note", f"Model text, not spoken (replies come from tool results only): {note}"))
+        if item.get("model_note") and not small_talk_spoken:
+            note = _short(pii.mask(" ".join(str(item["model_note"]).split())), 240)
+            steps.append(step("note", f"Model text, not spoken: {note}"))
     for result in results:
         steps.append(tool_step(result))
     if write is not None:
@@ -234,6 +251,28 @@ def step(kind: str, text: str, **fields: Any) -> dict[str, Any]:
     return {"kind": kind, "text": text, **{key: value for key, value in fields.items() if value is not None}}
 
 
+def _short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def wording_step(item: Mapping[str, Any]) -> dict[str, Any]:
+    """How the spoken reply was worded: by the model (checked against the tool results) or the draft kept."""
+    code, kind = item.get("code"), item.get("kind")
+    draft = _short(pii.mask(str(item.get("draft") or "")), 200)
+    if code == "MODEL_WORDING" and kind == "small_talk":
+        text = "Reply worded by the conversation model (no tool needed; checked: no facts, numbers or promises)"
+    elif code == "MODEL_WORDING":
+        text = (
+            "Reply worded by the conversation model from the tool results; every code, number and date in it was "
+            f"checked against them. Template draft: “{draft}”"
+        )
+    elif code == "MODEL_WORDING_REJECTED":
+        text = f"Model wording not used ({item.get('reason')}); the template line was spoken"
+    else:
+        text = f"Model wording unavailable ({item.get('reason')}); the template line was spoken"
+    return step("wording", text)
+
+
 def route_step(item: Mapping[str, Any]) -> dict[str, Any]:
     code = str(item.get("code"))
     text = ROUTE_TEXT.get(code, code)
@@ -262,14 +301,16 @@ def route_step(item: Mapping[str, Any]) -> dict[str, Any]:
         extra = f" (stage {detail.get('stage')})"
     elif code == "POLICY_FALLBACK":
         extra = f" (category {detail.get('category')})"
-    elif code in {"REPAIR_INTAKE", "REPAIR_SYMPTOM"} and detail.get("product"):
-        extra = f": {detail['product']}"
+    elif code in {"REPAIR_INTAKE", "REPAIR_SYMPTOM", "REPAIR_FAULT"} and detail.get("product"):
+        extra = f": {detail['product']}" + (f" ({detail['fault']})" if detail.get("fault") else "")
     elif code == "HANDOFF_OFFER_ACCEPTED":
         extra = f" ({detail.get('reason')})"
     elif code in {"MODEL_PLAN", "SLOT_FILL", "RESUMED_REQUEST", "KEYWORD_FALLBACK"} and detail.get("tool_calls"):
         extra = f" ({detail['tool_calls']} call{'s' if detail['tool_calls'] != 1 else ''})"
         if detail.get("reason"):
             extra += f": {detail['reason']}"
+    elif code == "PURCHASE_REQUEST":
+        extra = f": {', '.join(detail['products'])}" if detail.get("products") else ": product not identified yet"
     elif code == "DIAGNOSIS_LEFT":
         extra = f" (it was at stage {detail.get('stage')}; nothing was recorded)"
     return step("route", text + extra, code=code)
@@ -369,7 +410,7 @@ def write_step(write: Any) -> dict[str, Any]:
         "REFUSED": f"Change refused by the rules for {code}; nothing written",
         "EXPIRED": "The preview expired; nothing written",
         "UNCHANGED": "The requested day is the one already booked; no change previewed, nothing written",
-        "OPD_03": "Already dispatched, so no cancellation preview: the request is recorded for a human (OPD-03)",
+        "OPD_03": "Already shipped, so it can no longer be cancelled: refused, nothing recorded (OPD-03)",
         "NEEDS_DATE": "No new day given yet; nothing previewed",
         "NEEDS_ADDRESS": "No new address given yet; nothing previewed",
         "NOT_FOUND": f"{code or 'The order'} was not found; nothing previewed",

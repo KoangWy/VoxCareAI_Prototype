@@ -1,8 +1,11 @@
 import asyncio
 import json
+import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from voxcare.locales import EN, VI
 from voxcare.providers import DeepgramConnection, ElevenLabsTTS, OpenAIResponsesAdapter
 
 
@@ -130,6 +133,113 @@ class SpeechAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event["duration"], 0.6)
         self.assertEqual(event["text"], "where is ORD-1002")
         self.assertEqual(socket.sent[0], b"\x00\x00")
+
+    async def test_deepgram_vietnamese_stream_is_told_the_english_brand_names(self):
+        # Live log 2026-11-20: "Panasonic" came back from the Vietnamese model as "pnic", "Panda", "axonic".
+        captured = []
+
+        async def connector(uri, **kwargs):
+            captured.append(uri)
+            return FakeSocket()
+
+        with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "unit-test-secret"}):
+            vietnamese = DeepgramConnection.from_env(VI)
+            english = DeepgramConnection.from_env(EN)
+        for connection in (vietnamese, english):
+            connection._connector = connector
+            connection._keepalive_s = 0
+            await connection.connect()
+            await connection.close()
+
+        vi_uri, en_uri = captured
+        self.assertIn("language=vi", vi_uri)
+        self.assertIn("keywords=Panasonic%3A2", vi_uri)
+        self.assertIn("keywords=Samsung%3A2", vi_uri)
+        self.assertNotIn("keywords", en_uri)
+
+        nova3 = DeepgramConnection(api_key="unit-test-secret", model="nova-3", language="vi", keywords=("Panasonic",))
+        self.assertEqual(nova3._hints(), {"keyterm": ["Panasonic"]})
+
+    async def test_deepgram_keepalive_holds_the_stream_open_while_no_audio_flows(self):
+        # Live report 2026-11-20: Deepgram closed both streams (NET-0001, about 10 s without input) while the
+        # assistant's greeting played, because caller audio is withheld during assistant speech.
+        socket = FakeSocket()
+
+        async def connector(uri, **kwargs):
+            return socket
+
+        connection = DeepgramConnection(api_key="unit-test-secret", connector=connector, keepalive_s=0.05)
+        await connection.connect()
+        await asyncio.sleep(0.2)
+        idle_keepalives = [item for item in socket.sent if item == json.dumps({"type": "KeepAlive"})]
+        self.assertGreaterEqual(len(idle_keepalives), 2)
+
+        socket.sent.clear()
+        for _ in range(12):  # audio flowing: no keepalive is needed
+            await connection.send_audio(b"\x00\x00")
+            await asyncio.sleep(0.01)
+        self.assertNotIn(json.dumps({"type": "KeepAlive"}), socket.sent)
+
+        await connection.close()
+        socket.sent.clear()
+        await asyncio.sleep(0.15)
+        self.assertEqual(socket.sent, [], "a closed connection keeps nothing alive")
+
+    async def test_deepgram_close_tears_down_a_stream_the_provider_already_closed(self):
+        class ClosedSocket(FakeSocket):
+            async def send(self, payload):
+                raise ConnectionError("received 1011 (internal error) NET-0001")
+
+        socket = ClosedSocket()
+
+        async def connector(uri, **kwargs):
+            return socket
+
+        connection = DeepgramConnection(api_key="unit-test-secret", connector=connector, keepalive_s=0.05)
+        await connection.connect()
+        await asyncio.sleep(0.1)  # the keepalive meets the closed socket and stops quietly
+        await connection.close()
+
+        self.assertTrue(socket.closed)
+        self.assertIsNone(connection.socket)
+        self.assertIsNone(connection._receive_task)
+        self.assertIsNone(connection._keepalive_task)
+
+    async def test_deepgram_finalize_flush_ends_the_utterance(self):
+        # Live report 2026-11-20: the server sends Finalize when the caller goes quiet, but Deepgram marks that
+        # flush with from_finalize, not speech_final, so every turn waited for a final that never came and fell
+        # through to the turn judge ("End of turn unclear").
+        def results(text, **flags):
+            return json.dumps(
+                {"type": "Results", "channel": {"alternatives": [{"transcript": text}]}, "start": 0.5, **flags}
+            )
+
+        socket = FakeSocket(
+            [
+                results("where is my order", is_final=False, speech_final=False),
+                results("where is my order", is_final=True, speech_final=False, from_finalize=True),
+                results("", is_final=True, speech_final=False),  # silence: nothing to report
+                results("", is_final=True, speech_final=False, from_finalize=True),  # flush with nothing buffered
+            ]
+        )
+
+        async def connector(uri, **kwargs):
+            return socket
+
+        connection = DeepgramConnection(api_key="unit-test-secret", connector=connector, keepalive_s=0)
+        await connection.connect()
+        events = [event async for event in connection.events()]
+        await connection.close()
+
+        flags = [(event["text"], event["is_final"], event["speech_final"]) for event in events]
+        self.assertEqual(
+            flags,
+            [
+                ("where is my order", False, False),
+                ("where is my order", True, True),
+                ("", True, True),
+            ],
+        )
 
     async def test_elevenlabs_adapter_streams_pcm_chunks_and_uses_flash_model(self):
         socket = FakeSocket(

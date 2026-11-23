@@ -8,6 +8,7 @@ Request bodies are capped at 64 KiB on the streamed body, not just on
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -20,13 +21,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from ..config import TurnSettings, load_provider_settings, load_turn_settings
+from ..config import ConfigError, TurnSettings, load_provider_settings, load_turn_settings
 from ..observability.logging import configure_logging
 from ..observability.otel import setup_tracing
 from ..providers import conversation_factory_from_env
 from ..runtime import build_runtime
 from ..session import SessionBoundary
 from ..turns import BaselineTurnJudge, TurnController
+from ..turns.fallback import FallbackTurnJudge
 from ..turns.jev import TypeSafeJevJudge
 from ..turns.openrouter import OpenRouterDecisionsJudge
 
@@ -54,13 +56,20 @@ def build_turn_controller(settings: TurnSettings | None = None) -> TurnControlle
     if resolved.mode == "baseline":
         return TurnController(judge=BaselineTurnJudge(), config=config)
     model = load_provider_settings().judge_model(resolved.mode)
+    judge: TypeSafeJevJudge | OpenRouterDecisionsJudge
     if resolved.mode == "jev":
-        return TurnController(judge=TypeSafeJevJudge(model=model, timeout_ms=config.jev_timeout_ms), config=config)
-    key = (model, config.jev_timeout_ms)
-    judge = _openrouter_judges.get(key)
-    if judge is None:
-        judge = _openrouter_judges[key] = OpenRouterDecisionsJudge(model=model, timeout_ms=config.jev_timeout_ms)
-    return TurnController(judge=judge, config=config)
+        judge = TypeSafeJevJudge(model=model, timeout_ms=config.jev_timeout_ms)
+    else:
+        key = (model, config.jev_timeout_ms)
+        shared = _openrouter_judges.get(key)
+        if shared is None:
+            shared = _openrouter_judges[key] = OpenRouterDecisionsJudge(model=model, timeout_ms=config.jev_timeout_ms)
+        judge = shared
+    if resolved.fallback == "off":
+        return TurnController(judge=judge, config=config)
+    # Per session: a rejected key or a dead route switches this session to the baseline rule instead of
+    # leaving every turn to degrade into a recovery prompt.
+    return TurnController(judge=FallbackTurnJudge(judge, budget_ms=config.jev_timeout_ms), config=config)
 
 
 boundary = SessionBoundary(
@@ -70,15 +79,45 @@ boundary = SessionBoundary(
 )
 
 
+def start_speech_preload() -> asyncio.Task | None:
+    """Load the offline speech models in a worker thread while the server starts.
+
+    The Vosk models take about 4 s (English) and 8 s (Vietnamese) to load on a laptop CPU; loaded on the first call,
+    the caller's opening words waited behind them. Off with ``VOXCARE_PRELOAD_SPEECH=off``.
+    """
+    if os.getenv("VOXCARE_PRELOAD_SPEECH", "on").strip().lower() == "off":
+        return None
+    try:
+        settings = load_provider_settings()
+    except ConfigError:
+        return None
+    if settings.asr_provider != "vosk":
+        return None
+    from ..providers.asr import preload_vosk_models
+
+    async def preload() -> None:
+        try:
+            loaded = await asyncio.to_thread(preload_vosk_models)
+        except Exception as exc:  # never fatal: a call reports a missing model itself
+            logger.warning("speech model preload failed: %s", type(exc).__name__)
+            return
+        logger.info("speech models preloaded: %s", ", ".join(loaded) or "none")
+
+    return asyncio.get_running_loop().create_task(preload())
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     runtime = await build_runtime()
     boundary.attach(runtime)
     for note in runtime.notes:
         logger.info("data layer: %s", note)
+    preload = start_speech_preload()
     try:
         yield
     finally:
+        if preload is not None and not preload.done():
+            preload.cancel()  # the worker thread finishes its load on its own; nothing waits for it
         detached = boundary.detach()
         if detached is not None:
             with contextlib.suppress(Exception):
@@ -90,12 +129,25 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             await judge.aclose()
 
 
+class RevalidatedStaticFiles(StaticFiles):
+    """Static assets have no version in their URL, so the browser must revalidate them (ETag -> 304).
+
+    Without an explicit directive browsers guess a freshness lifetime from Last-Modified, and staff keep
+    running the previous release's JavaScript against the new API after an upgrade.
+    """
+
+    def file_response(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        response = super().file_response(*args, **kwargs)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
+
 def create_app() -> FastAPI:
     from .. import __version__
     from . import routes
 
     app = FastAPI(title="VoxCare AI voice-support prototype", version=__version__, lifespan=lifespan)
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
     @app.middleware("http")
     async def bound_request_size(request: Request, call_next):  # type: ignore[no-untyped-def]

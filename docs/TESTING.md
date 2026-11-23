@@ -12,7 +12,7 @@ node --test 'tests/frontend/*.test.mjs'
 node scripts/check_static.mjs
 ```
 
-By default every test runs on the in-memory twin (`MemoryRepository`, fakeredis, hashing embedding, temporary Chroma), so the suite needs no services and no network. To run the acceptance, audit, storage and security suites against real stores too, point the tests at them. Each PostgreSQL test creates, seeds and drops its own random schema (`t_…`), so the app's `voxcare` schema is untouched; the Redis database is **flushed** by each test, so use a spare database number:
+By default every test runs on the in-memory twin (`MemoryRepository`, fakeredis, hashing embedding, temporary Chroma), so the suite needs no services and no network. To run the acceptance, audit, storage, security and operations-API suites against real stores too, point the tests at them. Each PostgreSQL test creates, seeds and drops its own random schema (`t_…`), so the app's `voxcare` schema is untouched; the Redis database is **flushed** by each test, so use a spare database number:
 
 ```sh
 docker compose up -d
@@ -35,6 +35,7 @@ uv run pytest -q          # the parametrized suites now also run with [postgres]
 | `tests/test_llm_failover.py`, `tests/test_provider_cascade.py`, `tests/test_*adapters.py`, `tests/test_jev.py`, `tests/test_openrouter_judge.py` | failover after two qualifying failures and its audit; provider adapters with fakes only |
 | `tests/test_no_speculative_write.py` | no write tool can reach the speculative path |
 | `tests/test_session_regressions.py` | turn-by-turn replays of recorded demo sessions: slot fill, verification resume, stale write previews, same-day reschedule, repair intake, policy fallbacks, clarification limit |
+| `tests/test_ops_api.py`, `tests/test_ops_seed.py` | the VoxCom shop, contact-centre and back-office flows over HTTP (sign-in, permissions, orders, payments, refunds, returns, tickets, reports), on memory and PostgreSQL (Redis stays the in-process fake); the operations seed names no employee it does not create, with demo accounts on or off |
 | `tests/test_embedded_pg.py` | the embedded PostgreSQL: start, crash recovery, sharing, clean stop (runs where the `localdb` group is installed) |
 | `docs/MANUAL_TESTS.md` | the manual script for the browser, with expected replies and what to check in the activity log |
 | `tests/test_activity.py`, `tests/frontend/activity.test.mjs` | session activity log: route, checks, audit ids matching `audit_log`, masked phone only, no model names or timings, endpoint and Markdown export; browser rendering |

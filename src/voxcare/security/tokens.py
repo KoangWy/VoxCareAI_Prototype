@@ -10,6 +10,8 @@ production needs an OTP challenge.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
 import secrets
@@ -54,6 +56,11 @@ class TokenService:
             raise ValueError("SESSION_TOKEN_SECRET must be at least 32 bytes")
         self._secret = configured
         self.ttl_s = ttl_s
+
+    def derive_key(self, purpose: str) -> str:
+        """A separate signing key per purpose (staff / customer cookies), derived from the session secret."""
+        digest = hmac.new(self._secret.encode("utf-8"), f"voxcare:{purpose}".encode(), hashlib.sha256)
+        return digest.hexdigest()
 
     def issue(self, session_id: str, customer_id: str | None, *, now: datetime, probe: bool = False) -> str:
         exp = int((now + timedelta(seconds=self.ttl_s)).timestamp())

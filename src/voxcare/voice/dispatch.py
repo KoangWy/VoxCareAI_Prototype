@@ -12,6 +12,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import asdict
+from typing import Any
 
 from opentelemetry import trace
 
@@ -69,6 +70,7 @@ async def dispatch_turn(  # type: ignore[no-untyped-def]
             timeout=_DISPATCH_TURN_TIMEOUT_S,
         )
     except TimeoutError:
+        state.unanswered_text = ""  # the caller is told it failed; never re-sent silently
         logger.warning("voice turn dispatch timed out", extra={"turn_id": turn_id})
         await boundary.record_observation(session_id, "conversation_timeout", turn_id=turn_id)
         await send_json(
@@ -91,6 +93,7 @@ async def dispatch_turn(  # type: ignore[no-untyped-def]
         return
     payload = asdict(result)
     payload["timing"] = _turn_timing(result, state, turn_id)
+    state.unanswered_text = ""  # answered: a later onset starts a fresh turn
     await send_json({"type": vm.SERVER_TURN, "result": payload})
     if not result.assistant_text:
         return
@@ -113,7 +116,36 @@ async def dispatch_turn(  # type: ignore[no-untyped-def]
         await _speak(boundary, send_json, send_binary, session_id, state, result.turn_id, spoken)
 
 
-async def _speak(boundary, send_json, send_binary, session_id: str, state: VoiceState, turn_id: str, text: str) -> None:  # type: ignore[no-untyped-def]
+async def speak_line(
+    boundary,
+    send_json,
+    send_binary,
+    session_id: str,
+    state: VoiceState,
+    turn_id: str,
+    text: str,
+    *,
+    segments: list[tuple[Any, str]] | None = None,
+) -> None:  # type: ignore[no-untyped-def]
+    """Speak a line that is not a turn result (the opening greeting), through the same audio path.
+
+    ``segments``: (voice, text) parts spoken one after another as one audio stream (the bilingual opening).
+    """
+    with tracer().start_as_current_span("tts", attributes={"session_id": session_id, "turn_id": turn_id}):
+        await _speak(boundary, send_json, send_binary, session_id, state, turn_id, text, segments=segments)
+
+
+async def _speak(  # type: ignore[no-untyped-def]
+    boundary,
+    send_json,
+    send_binary,
+    session_id: str,
+    state: VoiceState,
+    turn_id: str,
+    text: str,
+    *,
+    segments: list[tuple[Any, str]] | None = None,
+) -> None:
     # Take over the audio line: this reply retires any older stream.
     state.retire_audio()
     audio_generation = state.audio_generation
@@ -141,7 +173,7 @@ async def _speak(boundary, send_json, send_binary, session_id: str, state: Voice
         span = trace.get_current_span()
         span.add_event("T4_text_forwarded_to_tts", {"spoken_chars": len(text)})
         chunk_index = 0
-        async for chunk in state.tts.stream(text):
+        async for chunk in _stream_parts(segments or [(state.tts, text)]):
             if not await still_ours():
                 return
             if not chunk:
@@ -167,6 +199,8 @@ async def _speak(boundary, send_json, send_binary, session_id: str, state: Voice
             )
             chunk_index += 1
             await send_binary(chunk)
+            # 16 kHz mono PCM16 = 32 bytes per ms; the listener's queue plays chunks back to back.
+            state.playback_until_ms = max(state.playback_until_ms, monotonic_ms()) + len(chunk) // 32
         if not await still_ours():
             return
         await send_json({"type": vm.SERVER_AUDIO_END, "turn_id": turn_id, "audio_chunk_id": audio_chunk_id})
@@ -192,6 +226,14 @@ async def _speak(boundary, send_json, send_binary, session_id: str, state: Voice
             state.assistant_speaking = False
 
 
+async def _stream_parts(parts: list[tuple[Any, str]]):  # type: ignore[no-untyped-def]
+    for voice, part in parts:
+        if voice is None or not part:
+            continue
+        async for chunk in voice.stream(part):
+            yield chunk
+
+
 async def interrupt_for_taking_floor(boundary, send_json, session_id: str, state: VoiceState, decision) -> None:  # type: ignore[no-untyped-def]
     """Semantic barge-in: a taking_floor verdict stops playback now; the mic stays open."""
     await send_json(
@@ -213,4 +255,4 @@ async def interrupt_for_taking_floor(boundary, send_json, session_id: str, state
     state.retire_audio()
 
 
-__all__ = ["dispatch_turn", "interrupt_for_taking_floor"]
+__all__ = ["dispatch_turn", "interrupt_for_taking_floor", "speak_line"]

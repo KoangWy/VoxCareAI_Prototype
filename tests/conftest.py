@@ -24,6 +24,13 @@ TEST_STORE_ENV = {
     "CHROMA_PATH": "",
     "SESSION_TOKEN_SECRET": "test-secret-for-voxcare-unit-tests-0123456789",
     "VOXCARE_LOG_FORMAT": "text",
+    # Voice tests script every audio stream; the opening greeting has its own test (test_greeting.py).
+    "VOXCARE_VOICE_GREETING": "off",
+    # The original suites assert against the report's core fixture; the operations suites opt in to "full".
+    "VOXCARE_SEED_PROFILE": "core",
+    # The original suites are English calls; the bilingual suites (test_languages.py) opt in to "auto".
+    "VOXCARE_CALL_LOCALE": "en-US",
+    "VOXCARE_DEFAULT_LOCALE": "en-US",
 }
 
 

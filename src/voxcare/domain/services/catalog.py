@@ -8,13 +8,14 @@ mutates an order.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
 from ...storage.db import Repository
 from ..enums import ErrorCode
-from ..rules import VOUCHER_CODE_SHAPE, evaluate_voucher
+from ..rules import LOW_STOCK, VOUCHER_CODE_SHAPE, evaluate_voucher
 from .envelope import DEFAULT_TOOL_TIMEOUT_S, error, guarded, success
 
 CATEGORY_LABELS = {  # the wording of the INVALID_INPUT line (D§9.2.3)
@@ -27,7 +28,11 @@ CATEGORY_LABELS = {  # the wording of the INVALID_INPUT line (D§9.2.3)
 
 
 def availability(row: dict[str, Any]) -> str:
-    return "in_stock" if int(row["stock_quantity"]) > 0 else "out_of_stock"
+    """The label the VoxCom storefront shows for the same stock (``ops.shop.availability``)."""
+    stock = int(row["stock_quantity"])
+    if stock <= 0:
+        return "out_of_stock"
+    return "low_stock" if stock <= LOW_STOCK else "in_stock"
 
 
 def short_label(row: dict[str, Any]) -> str:
@@ -71,7 +76,14 @@ class CatalogService:
         if len(results) == 1 and results[0]["availability"] == "out_of_stock":
             return {**error(ErrorCode.STATE_CONFLICT, "The model is out of stock."), "_sku": results[0]["sku"]}
         labels = {row["sku"]: short_label(row) for row in rows}
-        return {**success(results=results), "_labels": labels}
+        # colour variants of one product share its name: the colour tells them apart ("Samsung 340 lít" twice,
+        # scenario review 2026-11-20); the recorded specifications let a follow-up read one model's details
+        per_product = Counter(row.get("product_id") for row in rows)
+        colors = {
+            row["sku"]: row["color"] for row in rows if row.get("color") and per_product[row.get("product_id")] > 1
+        }
+        specs = {row["sku"]: dict(row.get("specifications_json") or {}) for row in rows}
+        return {**success(results=results), "_labels": labels, "_colors": colors, "_specs": specs}
 
     async def compare(self, skus: Sequence[str]) -> dict[str, Any]:
         return await guarded(lambda: self._compare(skus), timeout_s=self.timeout_s, system="catalog")

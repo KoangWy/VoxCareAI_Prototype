@@ -18,6 +18,25 @@ Three stores, as in G§3.1 / G§4. The tools never touch them directly: each too
 2. `DATABASE_URL` empty and the `localdb` group installed (`uv sync --group localdb`, Python 3.12 or older) → an embedded PostgreSQL in `data/pg`, run by `storage/embedded_pg.py` with the binaries from the `pgserver` wheel. The server runs in its own hidden console and process group, so Ctrl+C in the terminal stops the app, and the app then stops PostgreSQL cleanly (`pg_ctl stop -m fast`). Its log is `data/pg.log`, outside the data directory: on Windows a log inside it collides with the fsync PostgreSQL runs during crash recovery (sharing violation). Start-up waits up to 120 s, enough for a crash recovery. A server left running by an earlier run is stopped and restarted cleanly; one started by another live process (`init_db.py` next to the app) is shared. Data persists between runs; stop the app and delete `data/pg` to start over.
 3. `VOXCARE_DATA_BACKEND=memory` → `MemoryRepository`, the same rows and the same queries in process memory. Nothing persists. It is what the unit tests use.
 
+## VoxCare ↔ VoxCom data link
+
+The storefront (`/api/shop`), the back office (`/api/backoffice`) and the assistant's tools are built by `runtime.assemble()` on **one** repository. There is no copy and no sync job: an order placed in the shop, a stock adjustment in the warehouse or a listing hidden by an admin is what the assistant reads on its next turn, on both the memory and the PostgreSQL backend.
+
+| The customer asks | The assistant reads | Same row the shop shows |
+| --- | --- | --- |
+| "What's the status of ORD-…?", "Đơn … thế nào rồi?" | `orders`, `order_item`, `shipment` for the verified caller only | order page in "Đơn hàng của tôi" |
+| "Show my recent orders" | order history of the bound `customer_id` | order list |
+| "Is AC-SAM-10 in stock?", "Do you have air fryers?" | `product_variant.stock_quantity` through `search_catalog` | the stock label on the product card |
+| "Tell me more about RC-TOS-18" | `product`, `product_variant` specs and price | product page |
+
+- **Stock label.** `rules.LOW_STOCK = 3`: 0 is out of stock, 1 to 3 is "only a few left" / "chỉ còn ít hàng", more is in stock. `ops.shop.availability` and `CatalogService.availability` use the same constant, so the shop and the assistant never disagree. The count itself is never said aloud (policy 5.2).
+- **Hidden listings.** Product queries join `product_content` (`LEFT JOIN … WHERE COALESCE(c.listing_status, 'active') = 'active'`; the memory backend skips the same products), so a model taken off the storefront is not offered by the assistant either. A product without a content row counts as active.
+- **Ownership.** A shop session opens the assistant with the signed-in customer already bound and verified; another customer's order code reads as not found.
+- **Shop sign-in.** `customer_credential` (`storage/schema_ops.sql`) holds one login per customer: a unique username and a PBKDF2 password hash. Registration and password reset confirm the phone number with a one-time code, so a number that already has phone or assistant orders keeps them.
+- **Anti-scraping still applies.** The FR-SEC-01 throttle limits distinct SKUs per session, also for a signed-in shopper.
+
+Tests: `tests/test_data_link.py` (both backends; PostgreSQL when `VOXCARE_TEST_DATABASE_URL` is set).
+
 ## Redis — volatile session state
 
 | Key | Content | TTL |
@@ -32,7 +51,7 @@ Three stores, as in G§3.1 / G§4. The tools never touch them directly: each too
 
 ## Chroma — policy corpus
 
-Collection `voxcom_policy_v1`, nine clauses from `domain/data/policies.json`, cosine space, embeddings computed by `storage/embeddings.py`. Persisted in `CHROMA_PATH` (default `data/chroma`); an empty `CHROMA_PATH` uses a temporary directory per process. The collection carries a fingerprint of the corpus, the embedding model and the embedded-text recipe and is rebuilt when any of them changes. Retrieval and the threshold: [POLICY_RETRIEVAL.md](POLICY_RETRIEVAL.md).
+Collection `voxcom_policy_v1`, the 29 clauses of `domain/data/policies.json` (built from `docs/policy/VOXCOM_CUSTOMER_POLICY.md` by `scripts/sync_policy_corpus.py --write`), cosine space, embeddings computed by `storage/embeddings.py`. Persisted in `CHROMA_PATH` (default `data/chroma`); an empty `CHROMA_PATH` uses a temporary directory per process. The collection carries a fingerprint of the corpus, the embedding model and the embedded-text recipe and is rebuilt when any of them changes. Retrieval and the threshold: [POLICY_RETRIEVAL.md](POLICY_RETRIEVAL.md).
 
 ## Fake VoxCom OMS
 

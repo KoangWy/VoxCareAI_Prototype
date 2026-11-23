@@ -29,7 +29,7 @@ from .embeddings import Embedder
 
 COLLECTION_NAME = "voxcom_policy_v1"
 CORPUS_ID = "VOXCOM-DEMO-POLICY-V1"
-CLAUSE_VERSION = "1.0-demo"
+CLAUSE_VERSION = "3.0-demo"  # docs/policy/VOXCOM_CUSTOMER_POLICY.md; checked against the corpus in tests
 RECIPE_VERSION = "title+content_en/v1"
 PRODUCT_CATEGORIES = ("TV_AV", "REFRIGERATOR", "WASHING_MACHINE", "AIR_CONDITIONER", "KITCHEN")
 BRANDS = ("Samsung", "LG", "Panasonic", "Electrolux", "Toshiba")

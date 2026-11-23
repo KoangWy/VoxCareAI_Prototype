@@ -16,6 +16,7 @@ The client implements the client half of [VOICE_PROTOCOL.md](VOICE_PROTOCOL.md).
 | `mic-capture.js` | Mic start/stop state machine with an in-flight token |
 | `mic-capture-node.js` | AudioWorklet capture with ScriptProcessor fallback, friendly microphone errors, granted-constraint logging |
 | `pcm-worklet.js` | AudioWorklet processor: forwards raw Float32 frames to the main thread |
+| `reply-speaker.js` | *Read replies aloud* for typed turns: streams the turn's spoken reply (PCM16) from the server and schedules it gaplessly with Web Audio; one reply at a time, stopped by a new question or the microphone |
 | `ws-client.js` | Close-code labels, auto-reconnect predicate, bounded backoff, socket lifecycle |
 
 `tests/test_protocol_contract.py` parses `HANDLER_OWNER` out of `voice-protocol.js` and checks it against `src/voxcare/voice/protocol.py` in both directions: a new server message type fails the test until the client records a decision (`reducer` = handled in `reduceMessage`, `app` = streaming glue in `app.js`).

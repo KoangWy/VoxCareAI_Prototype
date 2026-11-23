@@ -19,6 +19,10 @@ class MaskPiiTests(unittest.TestCase):
 
     def test_dob_ssn_address_and_country_phones_are_masked(self):
         self.assertIn("[REDACTED_DOB]", mask_pii("born 03/15/1990"))
+        self.assertIn("[REDACTED_DOB]", mask_pii("my date of birth is 03/15/1990"))
+        # policy and order dates are not personal data (live test 2026-11-15, B1)
+        policy = "Products purchased between 01/11/2022 and 31/03/2026: 20-year warranty."
+        self.assertEqual(mask_pii(policy), policy)
         self.assertIn("[REDACTED_SSN]", mask_pii("ssn 123-45-6789"))
         self.assertIn("[REDACTED_ADDRESS]", mask_pii("I live at 123 Nguyen Trai street"))
         self.assertIn("[REDACTED_ADDRESS]", mask_pii("deliver to 45 Le Loi boulevard"))

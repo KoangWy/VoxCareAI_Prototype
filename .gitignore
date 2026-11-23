@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Python
 .venv/
@@ -21,12 +22,13 @@ build/
 node_modules/
 
 # Downloaded demo models (scripts/fetch_demo_models.py)
-models/
+/models/
 
 # Local stores: embedded PostgreSQL (data/pg) and the Chroma index (data/chroma)
-data/
+/data/
 
 # Local run artifacts
+backups/
 *.log
 observed-results*.jsonl
 

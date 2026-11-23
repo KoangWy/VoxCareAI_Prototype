@@ -41,13 +41,24 @@ Sustained silence is evidence too: past 5 s of quiet (12 s while the caller hold
 
 A complete-looking sentence alone never commits, and a timeout, error, or deadline never commits.
 
+### When the remote judge cannot answer
+
+With `VOXCARE_TURN_MODE=jev` or `openrouter`, a judge that has no key, rejects the key (HTTP 401/403), answers other 4xx or garbage, or cannot be reached would otherwise turn every spoken turn into two `jev_error` non-commits and a recovery prompt: the words appear on screen but are never answered unless the caller presses *Finish*. `VOXCARE_TURN_FALLBACK=baseline` (the default, `src/voxcare/turns/fallback.py`) answers such a judgment with the baseline rule instead (ASR final and at least 500 ms of mic silence), and the controller still applies every rule above to those scores, so an error alone still never commits:
+
+- a hard failure (no key, 4xx other than 429, malformed answer, connection error) switches the session to the baseline rule for good;
+- a timeout, 429 or 5xx uses the baseline rule for that judgment only; two in a row switch for good;
+- each switch is logged once in the activity log ("Turn judge unavailable", with the reason, never the payload) and as a `TURN_JUDGE_FALLBACK` trace event.
+
+`VOXCARE_TURN_FALLBACK=off` keeps the strict behaviour (judge errors degrade to recovery), for measuring the judge itself.
+
 ## Episodes, budget, and deadline
 
-An episode opens at a local-VAD onset. Its absolute HOLD deadline is anchored at the first quiet+final observation (not at onset, so ASR and judge latency do not eat it) and re-armed on every non-commit verdict observed during quiet. Each non-commit verdict counts toward a fixed budget of **two**; the second one — or the deadline — degrades the episode:
+An episode opens at a local-VAD onset. Its absolute HOLD deadline is anchored at the first quiet+final observation (not at onset, so ASR and judge latency do not eat it; until then an expired onset deadline is pushed back, up to `max_unanchored_hold_ms` = 30 s from onset, because the caller has not yielded yet) and re-armed on every non-commit verdict observed during quiet. Each non-commit verdict counts toward a fixed budget of **two**; the second one — or the deadline — degrades the episode:
 
 - the controller returns `DEGRADED` and records `TURN_COMPLETION_DEGRADED` (`outcome_status=PENDING`);
 - once the caller is quiet the server sends `recovery_required` with three explicit choices: `manual_finish` (submit the heard words), `caller_retry` (discard them and listen again), `handoff_request` (record a support request);
-- simply speaking again also works: a new local-VAD onset replaces the degraded episode with a fresh one.
+- simply speaking again also works: a new local-VAD onset replaces the degraded episode with a fresh one;
+- silence still finishes it: once the mic has been quiet for the 5 s quiet cap, a degraded episode with words commits (`quiet_cap_commit_after_degrade`, audited as `TURN_COMPLETION_FALLBACK_RESOLVED` with resolution `SILENCE_CAP_FINISH`) unless its last verdict held the floor or was side-talk. The host asks once more when the cap is due; the recovery choices are then withdrawn. Without this, two quick non-commits (`confirming`, `turn_not_complete`) degraded a spoken turn about 2.4 s after the caller stopped and it was never answered unless they pressed *Finish* (live report 2026-11-19).
 
 Only a local-VAD onset (`source="local_vad"`) resets the budget; ASR partials, timers, timeouts, and provider callbacks never do. An empty transcript (the VAD opened on noise) holds without spending budget.
 
@@ -71,6 +82,8 @@ Holds for `caller_holding_floor`, side-talk, and backchannels are not re-judged 
 
 With `VOXCARE_BARGE_IN=semantic`, an onset the browser reports while the reply is audible (`agent_speaking: true`) keeps the audio playing and the words are judged against the assistant's speech. A `taking_floor` verdict at or above 0.5 sends `interrupt`, cancels TTS, and the words then get one normal judgment as the caller's new turn. A backchannel holds (`backchannel_hold`) and is discarded, so it can never turn into a recovery prompt. In the default `off` mode any onset retires the reply, and the browser drops onsets during playback as speaker echo.
 
+An onset that cancels a committed turn whose reply has not been sent yet (the caller paused, then went on) keeps that turn's words: they open the new turn's transcript (`unanswered_turn_carried`), so the question is answered as one turn instead of losing everything said before the pause. Once the reply (`turn`) has been sent, a new onset starts an empty turn as before.
+
 ## Settings
 
 All parsed and validated in `src/voxcare/config.py`; invalid values fail session creation with the variable name.
@@ -89,6 +102,7 @@ All parsed and validated in `src/voxcare/config.py`; invalid values fail session
 | Stable-word floor | `VOXCARE_MIN_STABLE_WORD_RATIO` | 0.90 | 0.90 |
 | Confirm window | `VOXCARE_EOS_CONFIRM_QUIET_MIN_MS` / `_MAX_MS` | 350–1000 ms | 350–1000 ms |
 | Silence caps | `VOXCARE_EOS_MAX_SILENCE_MS` / `_HOLDING_MS` | 5000 / 12000 ms | 5000 / 12000 ms |
+| Judge-failure fallback | `VOXCARE_TURN_FALLBACK` | baseline (off for strict) | baseline (off for strict) |
 
 The OpenRouter budget and deadline are larger because the route measures 1–2 s per judgment (with occasional stalls past 1.5 s), and the first judgment can only start after VAD quiet plus ASR finality. These values are starting assumptions, not calibrated targets.
 

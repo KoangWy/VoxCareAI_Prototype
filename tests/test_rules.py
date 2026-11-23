@@ -19,7 +19,7 @@ TET = next(row for row in PROMOTIONS if row["voucher_code"] == "VOXCOM_TET_500K"
 def test_voucher_fixture_evaluations():
     quote = rules.evaluate_voucher(PROMO, "VOXCOM_500K", 11_490_000, "TV_AV", TODAY)
     assert (quote.valid, quote.discount_vnd, quote.capped_at_vnd, quote.outcome) == (True, 500_000, 500_000, "SUCCESS")
-    washer = rules.evaluate_voucher(PROMO, "VOXCOM_500K", 8_990_000, "WASHING_MACHINE", TODAY)
+    washer = rules.evaluate_voucher(PROMO, "VOXCOM_500K", 7_990_000, "WASHING_MACHINE", TODAY)
     assert (washer.valid, washer.discount_vnd, washer.outcome, washer.reason) == (
         False,
         0,
@@ -33,7 +33,7 @@ def test_voucher_fixture_evaluations():
     [
         (9_999_999, "TV_AV", TODAY, "BELOW_MINIMUM"),
         (12_000_000, "KITCHEN", TODAY, "CATEGORY_MISMATCH"),
-        (12_000_000, "TV_AV", date(2026, 11, 1), "NOT_IN_VALIDITY"),
+        (12_000_000, "TV_AV", date(2027, 4, 1), "NOT_IN_VALIDITY"),
         (12_000_000, "TV_AV", date(2026, 9, 30), "NOT_IN_VALIDITY"),
     ],
 )
@@ -43,7 +43,7 @@ def test_voucher_conditions(value, category, today, reason):
 
 
 def test_voucher_boundaries_and_retired_code():
-    assert rules.evaluate_voucher(PROMO, "VOXCOM_500K", 10_000_000, "TV_AV", date(2026, 10, 31)).valid
+    assert rules.evaluate_voucher(PROMO, "VOXCOM_500K", 10_000_000, "TV_AV", date(2027, 3, 31)).valid
     assert rules.evaluate_voucher(PROMO, "VOXCOM_500K", 10_000_000, "TV_AV", date(2026, 10, 1)).valid
     retired = rules.evaluate_voucher(TET, "VOXCOM_TET_500K", 20_000_000, "TV_AV", date(2026, 2, 1))
     assert not retired.valid and retired.reason == "RETIRED"  # retired even inside its old validity window

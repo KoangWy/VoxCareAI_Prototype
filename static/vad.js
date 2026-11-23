@@ -309,6 +309,32 @@ export function routeVadOnset(onsetEvent, { activeAudio, nowMs, echoUntilMs = 0,
   return { action: 'send', event: onsetEvent };
 }
 
+/**
+ * Route any VAD event the capture loop produced. Onsets go through
+ * `routeVadOnset` (echo gate, barge-in mode). `vad_quiet` always goes to the
+ * server: a turn commits only on a recognizer final AND the caller's local
+ * quiet, so a dropped quiet left every spoken turn waiting until the hold
+ * deadline (live report 2026-11-18: transcripts shown, no answer). A quiet can
+ * only follow an onset that was sent (a dropped echo onset resets the VAD).
+ */
+export function routeVadEvent(vadEvent, options = {}) {
+  if (vadEvent && vadEvent.type === 'vad_quiet') return { action: 'send', event: vadEvent };
+  return routeVadOnset(vadEvent, options);
+}
+
+/**
+ * Whether a captured mic frame is the assistant's own voice and must stay in
+ * the browser. Half-duplex (barge-in `off`): while a reply plays, and for the
+ * short tail after it, the mic hears the speaker; sending it would let the
+ * recognizer transcribe the bot as the caller (and, on an undecided call,
+ * vote for the wrong language). `semantic` keeps streaming: the server judges.
+ */
+export function micFrameIsEcho({ activeAudio, nowMs, echoUntilMs = 0, bargeInMode = 'off' } = {}) {
+  if (bargeInMode === 'semantic') return false;
+  if (activeAudio) return true;
+  return Number.isFinite(nowMs) && Number.isFinite(echoUntilMs) && nowMs < echoUntilMs;
+}
+
 export function vadOnsetIsEcho(onsetEvent, { activeAudio, nowMs, echoUntilMs = 0 } = {}) {
   // The demo is half-duplex: while the assistant reply is playing (or within
   // the short echo tail after it), a VAD onset is treated as speaker-to-mic
@@ -354,7 +380,7 @@ export function voiceAvailability(providers = {}) {
     label: missing.length ? 'Voice providers unavailable' : 'Start speaking',
     help: missing.length
       ? `Configure ${missing.join(', ')} in the server .env file to enable live voice.`
-      : 'Speak in English. The transcript updates as speech is recognized.',
+      : 'Open with "xin chào" for Vietnamese or "hello" for English. The transcript updates as speech is recognized.',
   };
 }
 

@@ -212,7 +212,7 @@ def scenario_plain(harness: Harness, client, tts, clock: list[float]) -> bytes:
     print("== Scenario 1: plain order question ==", flush=True)
     session = client.post("/api/sessions").json()
     sid = session["session_id"]
-    with client.websocket_connect(f"/ws/sessions/{sid}") as socket:
+    with client.websocket_connect(f"/ws/sessions/{sid}?token={session['token']}") as socket:
         assert socket.receive_json()["type"] == "session"
         socket.send_json(
             {
@@ -276,10 +276,80 @@ def scenario_plain(harness: Harness, client, tts, clock: list[float]) -> bytes:
             return b""
 
 
+OPENINGS = {
+    # the caller's first words choose the call language (docs/LANGUAGES.md); spoken by that language's Piper voice
+    "opening_vi": ("vi-VN", "Xin chào, cho tôi hỏi chính sách bảo hành tivi Samsung."),
+    "opening_en": ("en-US", "Hello, what is the return window for my TV?"),
+}
+_VI_LETTERS = set("ăâđêôơưàáạảãầấậẩẫằắặẳẵèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ")
+
+
+def scenario_opening(harness: Harness, client, name: str, clock: list[float]) -> None:
+    """A call opened in one language: the language is detected from speech and the spoken reply follows it."""
+    from voxcare.providers import tts_from_env
+
+    locale, text = OPENINGS[name]
+    print(f"== Scenario: call opened in {locale} ==", flush=True)
+    try:
+        voice = tts_from_env(locale)
+        pcm = asyncio.run(synth_16k(voice, text))
+    except Exception as exc:  # no Vietnamese voice configured
+        harness.record(f"{name}.synth", False, f"{type(exc).__name__}: {str(exc)[:100]}")
+        return
+    session = client.post("/api/sessions").json()
+    with client.websocket_connect(f"/ws/sessions/{session['session_id']}?token={session['token']}") as socket:
+        assert socket.receive_json()["type"] == "session"
+        socket.send_json(
+            {
+                "type": "start",
+                "sample_rate": 16_000,
+                "channels": 1,
+                "encoding": "pcm_s16le",
+                "client_clock": {"name": "perf", "resolution_ms": 0.1},
+            }
+        )
+        assert socket.receive_json()["type"] == "voice_started"
+        asyncio.run(stream_utterance(socket, pcm, f"seg-{name}", clock[0]))
+        try:
+            final, seen = receive_until(socket, lambda m: m.get("type") == "transcript_final")
+        except AssertionError as exc:
+            harness.record(f"{name}.transcript_final", False, str(exc)[:120])
+            return
+        from voxcare.locales import fixed_call_locale
+
+        fixed = fixed_call_locale()
+        if fixed is not None and fixed != locale:
+            print(f"    (skipped: VOXCARE_CALL_LOCALE fixes every call to {fixed})", flush=True)
+            return
+        # a fixed language needs no detection, so no language_detected message is sent
+        detected = next((m for m in seen if m.get("type") == "language_detected"), {"locale": fixed, "source": "fixed"})
+        harness.record(
+            f"{name}.language_detected",
+            detected.get("locale") == locale,
+            f"locale={detected.get('locale')} source={detected.get('source')} heard={final.get('text', '')!r:.70}",
+        )
+        decision = wait_verdict(socket, name, harness, f"seg-{name}", clock[0])
+        if decision["state"] != "COMMIT":
+            harness.record(f"{name}.judge_verdict", False, f"state={decision['state']}")
+            return
+        harness.llm_turns += 1
+        turn, _ = receive_until(socket, lambda m: m.get("type") == "turn")
+        result = turn["result"]
+        answer = result.get("assistant_text") or ""
+        in_vietnamese = bool(_VI_LETTERS & set(answer.lower()))
+        harness.record(
+            f"{name}.reply_language",
+            bool(answer) and in_vietnamese == (locale == "vi-VN"),
+            f"outcome={result['outcome']} answer={answer!r:.100}",
+        )
+        audio, _ = collect_audio(socket, result["turn_id"])
+        harness.record(f"{name}.spoken_answer", len(audio) > 0, f"{len(audio)} bytes")
+
+
 def scenario_hesitation(harness: Harness, client, tts, clock: list[float]) -> None:
     print("== Scenario 2: hesitation then continuation ==", flush=True)
     session = client.post("/api/sessions").json()
-    with client.websocket_connect(f"/ws/sessions/{session['session_id']}") as socket:
+    with client.websocket_connect(f"/ws/sessions/{session['session_id']}?token={session['token']}") as socket:
         assert socket.receive_json()["type"] == "session"
         socket.send_json({"type": "start", "sample_rate": 16_000, "channels": 1, "encoding": "pcm_s16le"})
         assert socket.receive_json()["type"] == "voice_started"
@@ -325,7 +395,7 @@ def scenario_echo(harness: Harness, client, assistant_audio: bytes, clock: list[
         harness.record("echo.no_new_turn", False, "no assistant audio captured in scenario 1")
         return
     session = client.post("/api/sessions").json()
-    with client.websocket_connect(f"/ws/sessions/{session['session_id']}") as socket:
+    with client.websocket_connect(f"/ws/sessions/{session['session_id']}?token={session['token']}") as socket:
         assert socket.receive_json()["type"] == "session"
         socket.send_json({"type": "start", "sample_rate": 16_000, "channels": 1, "encoding": "pcm_s16le"})
         assert socket.receive_json()["type"] == "voice_started"
@@ -385,7 +455,7 @@ def scenario_backchannel(harness: Harness, client, tts, clock: list[float]) -> N
     print("== Scenario 4: backchannel during assistant speech (VOXCARE_BARGE_IN=semantic) ==", flush=True)
     os.environ["VOXCARE_BARGE_IN"] = "semantic"
     session = client.post("/api/sessions").json()
-    with client.websocket_connect(f"/ws/sessions/{session['session_id']}") as socket:
+    with client.websocket_connect(f"/ws/sessions/{session['session_id']}?token={session['token']}") as socket:
         assert socket.receive_json()["type"] == "session"
         socket.send_json({"type": "start", "sample_rate": 16_000, "channels": 1, "encoding": "pcm_s16le"})
         assert socket.receive_json()["type"] == "voice_started"
@@ -510,7 +580,7 @@ def scenario_interruption(harness: Harness, client, tts, clock: list[float]) -> 
     print("== Scenario 5: floor grab during assistant speech (VOXCARE_BARGE_IN=semantic) ==", flush=True)
     os.environ["VOXCARE_BARGE_IN"] = "semantic"
     session = client.post("/api/sessions").json()
-    with client.websocket_connect(f"/ws/sessions/{session['session_id']}") as socket:
+    with client.websocket_connect(f"/ws/sessions/{session['session_id']}?token={session['token']}") as socket:
         assert socket.receive_json()["type"] == "session"
         socket.send_json({"type": "start", "sample_rate": 16_000, "channels": 1, "encoding": "pcm_s16le"})
         assert socket.receive_json()["type"] == "voice_started"
@@ -578,6 +648,7 @@ def main() -> int:
     parser.add_argument("--scenarios", default="plain,hesitation,echo,backchannel,interruption")
     args = parser.parse_args()
     wanted = {name.strip() for name in args.scenarios.split(",")}
+    os.environ.setdefault("VOXCARE_VOICE_GREETING", "off")  # scenarios expect only the replies they script
 
     from dotenv import load_dotenv
 
@@ -621,6 +692,11 @@ def main() -> int:
             clock[0] += 30_000
         if "interruption" in wanted:
             scenario_interruption(harness, client, tts, clock)
+            clock[0] += 30_000
+        for name in OPENINGS:
+            if name in wanted:
+                scenario_opening(harness, client, name, clock)
+                clock[0] += 30_000
     print("RESULT:", "ALL PASS" if harness.ok else "FAILURES PRESENT", flush=True)
     return 0 if harness.ok else 1
 

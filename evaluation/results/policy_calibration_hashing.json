@@ -1,109 +1,18 @@
 {
   "embedding": "hashing",
-  "queries": 50,
-  "in_domain": 32,
+  "queries": 79,
+  "in_domain": 61,
   "out_of_domain": 18,
   "best_accuracy_threshold": {
-    "threshold": 0.083,
-    "in_domain_grounded": "27/32",
-    "out_of_domain_refused": "16/18",
-    "accuracy": 0.86,
-    "top1_correct": "27/32",
+    "threshold": 0.0827,
+    "in_domain_grounded": "52/61",
+    "out_of_domain_refused": "12/18",
+    "accuracy": 0.8101,
+    "top1_correct": "45/61",
     "failures": [
       {
-        "query": "Can I return a defective washing machine?",
-        "best": 0.2272,
-        "cited": [
-          "POL-RET-002"
-        ],
-        "expected": [
-          "POL-RET-001"
-        ]
-      },
-      {
         "query": "You delivered the wrong model, who pays to send it back?",
-        "best": 0.0337,
-        "cited": [],
-        "expected": [
-          "POL-RET-002"
-        ]
-      },
-      {
-        "query": "Do you set up the TV stand for free?",
-        "best": 0.0425,
-        "cited": [],
-        "expected": [
-          "POL-INST-001"
-        ]
-      },
-      {
-        "query": "What time does your store open?",
-        "best": 0.0882,
-        "cited": [
-          "POL-RET-002"
-        ],
-        "expected": []
-      },
-      {
-        "query": "Do you offer extended warranty insurance plans for purchase?",
-        "best": 0.1303,
-        "cited": [
-          "POL-WAR-003",
-          "POL-WAR-001",
-          "POL-WAR-002"
-        ],
-        "expected": []
-      },
-      {
-        "query": "How long do I have to return a TV that stopped working?",
-        "best": 0.0926,
-        "cited": [
-          "POL-RET-002"
-        ],
-        "expected": [
-          "POL-RET-001"
-        ]
-      },
-      {
-        "query": "Will two people deliver my large fridge?",
-        "best": 0.0775,
-        "cited": [],
-        "expected": [
-          "POL-SHIP-002"
-        ]
-      }
-    ]
-  },
-  "configured_default": {
-    "threshold": 0.09,
-    "in_domain_grounded": "25/32",
-    "out_of_domain_refused": "17/18",
-    "accuracy": 0.84,
-    "top1_correct": "27/32",
-    "failures": [
-      {
-        "query": "What is the return window for my TV?",
-        "best": 0.1792,
-        "cited": [
-          "POL-RET-002"
-        ],
-        "expected": [
-          "POL-RET-001"
-        ]
-      },
-      {
-        "query": "Can I return a defective washing machine?",
-        "best": 0.2272,
-        "cited": [
-          "POL-RET-002"
-        ],
-        "expected": [
-          "POL-RET-001"
-        ]
-      },
-      {
-        "query": "You delivered the wrong model, who pays to send it back?",
-        "best": 0.0337,
+        "best": 0.0724,
         "cited": [],
         "expected": [
           "POL-RET-002"
@@ -111,35 +20,79 @@
       },
       {
         "query": "Can I check the box for damage before paying the driver?",
-        "best": 0.083,
-        "cited": [],
+        "best": 0.1693,
+        "cited": [
+          "POL-SHIP-004"
+        ],
         "expected": [
           "POL-SHIP-002"
         ]
       },
       {
         "query": "Do you set up the TV stand for free?",
-        "best": 0.0425,
+        "best": 0.0786,
         "cited": [],
         "expected": [
           "POL-INST-001"
         ]
       },
       {
+        "query": "Do you sell gift cards?",
+        "best": 0.1172,
+        "cited": [
+          "POL-RET-006",
+          "POL-ORD-001"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you offer student discounts?",
+        "best": 0.1406,
+        "cited": [
+          "POL-ORD-002"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you price match other stores?",
+        "best": 0.0908,
+        "cited": [
+          "POL-SUP-002"
+        ],
+        "expected": []
+      },
+      {
         "query": "Do you offer extended warranty insurance plans for purchase?",
-        "best": 0.1303,
+        "best": 0.1023,
         "cited": [
           "POL-WAR-003",
-          "POL-WAR-001",
-          "POL-WAR-002"
+          "POL-WAR-004",
+          "POL-WAR-001"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you install solar panels?",
+        "best": 0.1106,
+        "cited": [
+          "POL-INST-005",
+          "POL-INST-003"
+        ],
+        "expected": []
+      },
+      {
+        "query": "What is your refund policy for concert tickets?",
+        "best": 0.1814,
+        "cited": [
+          "POL-RET-003"
         ],
         "expected": []
       },
       {
         "query": "How long do I have to return a TV that stopped working?",
-        "best": 0.0926,
+        "best": 0.0947,
         "cited": [
-          "POL-RET-002"
+          "POL-RET-004"
         ],
         "expected": [
           "POL-RET-001"
@@ -147,24 +100,201 @@
       },
       {
         "query": "Will two people deliver my large fridge?",
-        "best": 0.0775,
+        "best": 0.0427,
         "cited": [],
         "expected": [
           "POL-SHIP-002"
+        ]
+      },
+      {
+        "query": "Is the price you quote the current price?",
+        "best": 0.0408,
+        "cited": [],
+        "expected": [
+          "POL-ORD-002"
+        ]
+      },
+      {
+        "query": "Can you tell me about my wife's order?",
+        "best": 0.0475,
+        "cited": [],
+        "expected": [
+          "POL-SUP-001"
+        ]
+      },
+      {
+        "query": "Do you share my information with the delivery company?",
+        "best": 0.0529,
+        "cited": [],
+        "expected": [
+          "POL-SUP-002"
+        ]
+      },
+      {
+        "query": "Am I talking to a robot?",
+        "best": 0.0111,
+        "cited": [],
+        "expected": [
+          "POL-SUP-003"
+        ]
+      }
+    ]
+  },
+  "configured_default": {
+    "threshold": 0.08,
+    "in_domain_grounded": "52/61",
+    "out_of_domain_refused": "11/18",
+    "accuracy": 0.7975,
+    "top1_correct": "45/61",
+    "failures": [
+      {
+        "query": "You delivered the wrong model, who pays to send it back?",
+        "best": 0.0724,
+        "cited": [],
+        "expected": [
+          "POL-RET-002"
+        ]
+      },
+      {
+        "query": "Can I check the box for damage before paying the driver?",
+        "best": 0.1693,
+        "cited": [
+          "POL-SHIP-004"
+        ],
+        "expected": [
+          "POL-SHIP-002"
+        ]
+      },
+      {
+        "query": "Do you set up the TV stand for free?",
+        "best": 0.0786,
+        "cited": [],
+        "expected": [
+          "POL-INST-001"
+        ]
+      },
+      {
+        "query": "Do you sell gift cards?",
+        "best": 0.1172,
+        "cited": [
+          "POL-RET-006",
+          "POL-ORD-001"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you offer student discounts?",
+        "best": 0.1406,
+        "cited": [
+          "POL-ORD-002"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you price match other stores?",
+        "best": 0.0908,
+        "cited": [
+          "POL-SUP-002"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you offer extended warranty insurance plans for purchase?",
+        "best": 0.1023,
+        "cited": [
+          "POL-WAR-003",
+          "POL-WAR-004",
+          "POL-WAR-001"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Do you install solar panels?",
+        "best": 0.1106,
+        "cited": [
+          "POL-INST-005",
+          "POL-INST-003"
+        ],
+        "expected": []
+      },
+      {
+        "query": "What is your refund policy for concert tickets?",
+        "best": 0.1814,
+        "cited": [
+          "POL-RET-003"
+        ],
+        "expected": []
+      },
+      {
+        "query": "How long do I have to return a TV that stopped working?",
+        "best": 0.0947,
+        "cited": [
+          "POL-RET-004"
+        ],
+        "expected": [
+          "POL-RET-001"
+        ]
+      },
+      {
+        "query": "Will two people deliver my large fridge?",
+        "best": 0.0427,
+        "cited": [],
+        "expected": [
+          "POL-SHIP-002"
+        ]
+      },
+      {
+        "query": "Can I rent a washing machine monthly?",
+        "best": 0.0826,
+        "cited": [
+          "POL-WAR-003"
+        ],
+        "expected": []
+      },
+      {
+        "query": "Is the price you quote the current price?",
+        "best": 0.0408,
+        "cited": [],
+        "expected": [
+          "POL-ORD-002"
+        ]
+      },
+      {
+        "query": "Can you tell me about my wife's order?",
+        "best": 0.0475,
+        "cited": [],
+        "expected": [
+          "POL-SUP-001"
+        ]
+      },
+      {
+        "query": "Do you share my information with the delivery company?",
+        "best": 0.0529,
+        "cited": [],
+        "expected": [
+          "POL-SUP-002"
+        ]
+      },
+      {
+        "query": "Am I talking to a robot?",
+        "best": 0.0111,
+        "cited": [],
+        "expected": [
+          "POL-SUP-003"
         ]
       }
     ]
   },
   "design_threshold_0.70": {
     "threshold": 0.7,
-    "in_domain_grounded": "0/32",
+    "in_domain_grounded": "0/61",
     "out_of_domain_refused": "18/18",
-    "accuracy": 0.36,
-    "top1_correct": "27/32",
+    "accuracy": 0.2278,
+    "top1_correct": "45/61",
     "failures": [
       {
         "query": "What is the warranty period for a Samsung refrigerator compressor and can I return it if it has a manufacturing defect?",
-        "best": 0.1775,
+        "best": 0.1985,
         "cited": [],
         "expected": [
           "POL-WAR-001",
@@ -173,7 +303,7 @@
       },
       {
         "query": "What is the return window for my TV?",
-        "best": 0.1792,
+        "best": 0.1254,
         "cited": [],
         "expected": [
           "POL-RET-001"
@@ -181,7 +311,7 @@
       },
       {
         "query": "Can I return a defective washing machine?",
-        "best": 0.2272,
+        "best": 0.157,
         "cited": [],
         "expected": [
           "POL-RET-001"
@@ -189,7 +319,7 @@
       },
       {
         "query": "How many days do I have to get a replacement for a faulty product?",
-        "best": 0.2456,
+        "best": 0.1866,
         "cited": [],
         "expected": [
           "POL-RET-001"
@@ -197,7 +327,7 @@
       },
       {
         "query": "Who pays the return shipping if I change my mind?",
-        "best": 0.3112,
+        "best": 0.2974,
         "cited": [],
         "expected": [
           "POL-RET-002"
@@ -205,7 +335,7 @@
       },
       {
         "query": "Is there a restocking fee for returning an unopened item?",
-        "best": 0.2383,
+        "best": 0.0941,
         "cited": [],
         "expected": [
           "POL-RET-002"
@@ -213,7 +343,7 @@
       },
       {
         "query": "You delivered the wrong model, who pays to send it back?",
-        "best": 0.0337,
+        "best": 0.0724,
         "cited": [],
         "expected": [
           "POL-RET-002"
@@ -221,7 +351,7 @@
       },
       {
         "query": "Is delivery free?",
-        "best": 0.1059,
+        "best": 0.1069,
         "cited": [],
         "expected": [
           "POL-SHIP-001"
@@ -229,7 +359,7 @@
       },
       {
         "query": "How much does delivery cost if I live 20 km from the warehouse?",
-        "best": 0.2168,
+        "best": 0.2031,
         "cited": [],
         "expected": [
           "POL-SHIP-001"
@@ -237,7 +367,7 @@
       },
       {
         "query": "Do you charge extra for delivery outside the city?",
-        "best": 0.1128,
+        "best": 0.0991,
         "cited": [],
         "expected": [
           "POL-SHIP-001"
@@ -245,7 +375,7 @@
       },
       {
         "query": "Is there a fee to carry a fridge up the stairs?",
-        "best": 0.2382,
+        "best": 0.2041,
         "cited": [],
         "expected": [
           "POL-SHIP-002"
@@ -253,7 +383,7 @@
       },
       {
         "query": "Can I pay cash on delivery for a 25 million TV?",
-        "best": 0.1546,
+        "best": 0.1075,
         "cited": [],
         "expected": [
           "POL-SHIP-002"
@@ -261,7 +391,7 @@
       },
       {
         "query": "Can I check the box for damage before paying the driver?",
-        "best": 0.083,
+        "best": 0.1693,
         "cited": [],
         "expected": [
           "POL-SHIP-002"
@@ -269,7 +399,7 @@
       },
       {
         "query": "Is installation free for my washing machine?",
-        "best": 0.1046,
+        "best": 0.1461,
         "cited": [],
         "expected": [
           "POL-INST-001"
@@ -277,7 +407,7 @@
       },
       {
         "query": "Do you set up the TV stand for free?",
-        "best": 0.0425,
+        "best": 0.0786,
         "cited": [],
         "expected": [
           "POL-INST-001"
@@ -285,7 +415,7 @@
       },
       {
         "query": "Will the technician connect the water hoses of my washer?",
-        "best": 0.1819,
+        "best": 0.1157,
         "cited": [],
         "expected": [
           "POL-INST-001"
@@ -293,7 +423,7 @@
       },
       {
         "query": "How much does wall mounting a TV cost?",
-        "best": 0.243,
+        "best": 0.1645,
         "cited": [],
         "expected": [
           "POL-INST-002"
@@ -301,7 +431,7 @@
       },
       {
         "query": "Do I pay extra for longer copper pipes for my air conditioner?",
-        "best": 0.1048,
+        "best": 0.2223,
         "cited": [],
         "expected": [
           "POL-INST-002"
@@ -309,7 +439,7 @@
       },
       {
         "query": "Will the installer tell me the price before drilling the wall?",
-        "best": 0.2121,
+        "best": 0.1802,
         "cited": [],
         "expected": [
           "POL-INST-002"
@@ -317,7 +447,7 @@
       },
       {
         "query": "What is the warranty on a Samsung TV?",
-        "best": 0.2206,
+        "best": 0.2212,
         "cited": [],
         "expected": [
           "POL-WAR-001"
@@ -325,7 +455,7 @@
       },
       {
         "query": "How long is the Samsung inverter compressor warranty?",
-        "best": 0.2967,
+        "best": 0.2898,
         "cited": [],
         "expected": [
           "POL-WAR-001"
@@ -333,7 +463,7 @@
       },
       {
         "query": "Does Samsung warranty cover a cracked screen?",
-        "best": 0.2125,
+        "best": 0.2047,
         "cited": [],
         "expected": [
           "POL-WAR-001"
@@ -341,7 +471,7 @@
       },
       {
         "query": "What warranty does an LG washer have?",
-        "best": 0.2193,
+        "best": 0.2337,
         "cited": [],
         "expected": [
           "POL-WAR-002"
@@ -349,7 +479,7 @@
       },
       {
         "query": "How long is the LG direct drive motor covered?",
-        "best": 0.4119,
+        "best": 0.2909,
         "cited": [],
         "expected": [
           "POL-WAR-002"
@@ -357,7 +487,7 @@
       },
       {
         "query": "What is the warranty for a Panasonic fridge compressor?",
-        "best": 0.4059,
+        "best": 0.3812,
         "cited": [],
         "expected": [
           "POL-WAR-003"
@@ -365,7 +495,7 @@
       },
       {
         "query": "How long is the warranty on Panasonic appliances?",
-        "best": 0.2562,
+        "best": 0.2423,
         "cited": [],
         "expected": [
           "POL-WAR-003"
@@ -373,7 +503,7 @@
       },
       {
         "query": "How long do I have to return a TV that stopped working?",
-        "best": 0.0926,
+        "best": 0.0947,
         "cited": [],
         "expected": [
           "POL-RET-001"
@@ -381,7 +511,7 @@
       },
       {
         "query": "Is there a free delivery for orders over 500,000 dong?",
-        "best": 0.192,
+        "best": 0.1691,
         "cited": [],
         "expected": [
           "POL-SHIP-001"
@@ -389,7 +519,7 @@
       },
       {
         "query": "Will two people deliver my large fridge?",
-        "best": 0.0775,
+        "best": 0.0427,
         "cited": [],
         "expected": [
           "POL-SHIP-002"
@@ -397,7 +527,7 @@
       },
       {
         "query": "Does LG cover the refrigerator compressor for ten years?",
-        "best": 0.1964,
+        "best": 0.238,
         "cited": [],
         "expected": [
           "POL-WAR-002"
@@ -405,7 +535,7 @@
       },
       {
         "query": "What does the Samsung warranty exclude?",
-        "best": 0.1772,
+        "best": 0.1568,
         "cited": [],
         "expected": [
           "POL-WAR-001"
@@ -413,10 +543,243 @@
       },
       {
         "query": "Do you offer free TV installation on a table stand?",
-        "best": 0.1425,
+        "best": 0.1408,
         "cited": [],
         "expected": [
           "POL-INST-001"
+        ]
+      },
+      {
+        "query": "Which carriers deliver VoxCom orders?",
+        "best": 0.256,
+        "cited": [],
+        "expected": [
+          "POL-SHIP-003"
+        ]
+      },
+      {
+        "query": "What happens if the courier cannot reach me for delivery?",
+        "best": 0.1494,
+        "cited": [],
+        "expected": [
+          "POL-SHIP-003"
+        ]
+      },
+      {
+        "query": "How many times will they try to deliver my parcel?",
+        "best": 0.1036,
+        "cited": [],
+        "expected": [
+          "POL-SHIP-003"
+        ]
+      },
+      {
+        "query": "The delivery man was rude, how do I report it?",
+        "best": 0.0873,
+        "cited": [],
+        "expected": [
+          "POL-SHIP-004"
+        ]
+      },
+      {
+        "query": "What if the packaging is dented when it arrives?",
+        "best": 0.1109,
+        "cited": [],
+        "expected": [
+          "POL-SHIP-004",
+          "POL-SHIP-002"
+        ]
+      },
+      {
+        "query": "Can I change my installation appointment after the technician has left?",
+        "best": 0.29,
+        "cited": [],
+        "expected": [
+          "POL-INST-003"
+        ]
+      },
+      {
+        "query": "Can I choose a specific technician for installation?",
+        "best": 0.2097,
+        "cited": [],
+        "expected": [
+          "POL-INST-003"
+        ]
+      },
+      {
+        "query": "How do I book an installation time slot?",
+        "best": 0.2966,
+        "cited": [],
+        "expected": [
+          "POL-INST-003"
+        ]
+      },
+      {
+        "query": "Is my small LG TV serviced at home or do I bring it in?",
+        "best": 0.2455,
+        "cited": [],
+        "expected": [
+          "POL-WAR-002"
+        ]
+      },
+      {
+        "query": "How long is the Panasonic warranty, does it depend on where it was made?",
+        "best": 0.2153,
+        "cited": [],
+        "expected": [
+          "POL-WAR-003"
+        ]
+      },
+      {
+        "query": "What do I need to request warranty service?",
+        "best": 0.3219,
+        "cited": [],
+        "expected": [
+          "POL-WAR-004"
+        ]
+      },
+      {
+        "query": "Does accepting my warranty request mean it will be repaired?",
+        "best": 0.152,
+        "cited": [],
+        "expected": [
+          "POL-WAR-004"
+        ]
+      },
+      {
+        "query": "Who decides if my return is approved?",
+        "best": 0.2094,
+        "cited": [],
+        "expected": [
+          "POL-RET-003"
+        ]
+      },
+      {
+        "query": "How will I get my money back after a return?",
+        "best": 0.183,
+        "cited": [],
+        "expected": [
+          "POL-RET-003"
+        ]
+      },
+      {
+        "query": "When is the RMA ticket created?",
+        "best": 0.1108,
+        "cited": [],
+        "expected": [
+          "POL-RET-003"
+        ]
+      },
+      {
+        "query": "Can the assistant place an order for me?",
+        "best": 0.1892,
+        "cited": [],
+        "expected": [
+          "POL-ORD-001"
+        ]
+      },
+      {
+        "query": "Which payment methods do you accept?",
+        "best": 0.1707,
+        "cited": [],
+        "expected": [
+          "POL-ORD-001"
+        ]
+      },
+      {
+        "query": "Is the price you quote the current price?",
+        "best": 0.0408,
+        "cited": [],
+        "expected": [
+          "POL-ORD-002"
+        ]
+      },
+      {
+        "query": "Does quoting a voucher reserve the discount?",
+        "best": 0.38,
+        "cited": [],
+        "expected": [
+          "POL-ORD-002"
+        ]
+      },
+      {
+        "query": "Can I cancel my order after it has been shipped?",
+        "best": 0.1708,
+        "cited": [],
+        "expected": [
+          "POL-ORD-003"
+        ]
+      },
+      {
+        "query": "Until when can I cancel an order?",
+        "best": 0.1163,
+        "cited": [],
+        "expected": [
+          "POL-ORD-003"
+        ]
+      },
+      {
+        "query": "Can a delivery address change be undone after it is done?",
+        "best": 0.1928,
+        "cited": [],
+        "expected": [
+          "POL-ORD-004"
+        ]
+      },
+      {
+        "query": "How do I change the delivery date of my order?",
+        "best": 0.2557,
+        "cited": [],
+        "expected": [
+          "POL-ORD-004"
+        ]
+      },
+      {
+        "query": "Why do you need my phone number before telling me about my order?",
+        "best": 0.1941,
+        "cited": [],
+        "expected": [
+          "POL-SUP-001"
+        ]
+      },
+      {
+        "query": "Can you tell me about my wife's order?",
+        "best": 0.0475,
+        "cited": [],
+        "expected": [
+          "POL-SUP-001"
+        ]
+      },
+      {
+        "query": "How do you protect my personal data?",
+        "best": 0.2228,
+        "cited": [],
+        "expected": [
+          "POL-SUP-002"
+        ]
+      },
+      {
+        "query": "Do you share my information with the delivery company?",
+        "best": 0.0529,
+        "cited": [],
+        "expected": [
+          "POL-SUP-002"
+        ]
+      },
+      {
+        "query": "Am I talking to a robot?",
+        "best": 0.0111,
+        "cited": [],
+        "expected": [
+          "POL-SUP-003"
+        ]
+      },
+      {
+        "query": "How do I get a real person to call me back?",
+        "best": 0.2335,
+        "cited": [],
+        "expected": [
+          "POL-SUP-003"
         ]
       }
     ]
@@ -424,11 +787,11 @@
   "scenario_checks_at_default": {
     "scenario_4_cites_POL-WAR-001_and_POL-RET-001": true,
     "scenario_4_scores": {
-      "POL-WAR-001": 0.1775,
-      "POL-RET-002": 0.1603,
-      "POL-RET-001": 0.1212
+      "POL-WAR-001": 0.1985,
+      "POL-RET-001": 0.174,
+      "POL-RET-003": 0.1315
     },
     "scenario_5_refused": true,
-    "scenario_5_best_score": 0.0519
+    "scenario_5_best_score": 0.064
   }
 }

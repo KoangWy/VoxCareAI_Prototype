@@ -27,6 +27,18 @@ from typing import Any
 from ..contracts import DialogueProvider, SessionView, ToolOutcome, TurnResult
 from ..domain import copy
 from ..domain.enums import ActionName, ActionStatus, Actor, AuditOutcome
+from ..locales import (
+    EN,
+    VI,
+    caller_words,
+    current_locale,
+    default_locale,
+    fixed_call_locale,
+    has_vietnamese_letters,
+    normalize_locale,
+    should_switch_typed,
+    text_locale_evidence,
+)
 from ..middleware.tool_middleware import ToolContext
 from ..observability.audit import audit_json
 from ..observability.otel import tracer
@@ -35,10 +47,14 @@ from ..security.tokens import InvalidToken, SessionClaims
 from ..storage.seed import FIXTURE_SESSIONS
 from ..trace import TraceLedger
 from . import activity
+from .compose import actions_note
 from .dialogue import MAX_HISTORY_MESSAGES
+from .speech import speakable
 from .tools import normalize_spoken_order_codes, normalize_spoken_terms
+from .vi_gloss import gloss_vietnamese
 
 logger = logging.getLogger("voxcare.session")
+_SPOKEN_REPLIES_KEPT = 20
 
 # The turn whose task wrote an audit row: a superseded turn that finishes late must not add its rows to the
 # activity entry of the turn that replaced it (log SES-345e37a0, turns 16 and 17).
@@ -48,6 +64,10 @@ MAX_TEXT_CHARS = 2_000
 MAX_SESSIONS = 200
 CONTEXT_MESSAGES = 6
 DEFAULT_CUSTOMER = "CUST-001"
+# Typed turns that show no language ("uh", "hmm", a bare order code) before the call language is fixed: they are
+# answered in the opening's language and the decision waits for the caller's next words, as the voice detector
+# waits (LanguageDetectingAsr.max_deferrals). After this many the default language applies.
+MAX_TEXT_LOCALE_DEFERRALS = 2
 
 
 @dataclass
@@ -63,6 +83,9 @@ class _Local:
     turn_events: list[Mapping[str, Any]] = field(default_factory=list)
     events_by_epoch: dict[int | None, list[Mapping[str, Any]]] = field(default_factory=dict)
     activity: list[dict[str, Any]] = field(default_factory=list)
+    # The spoken form of recent replies by turn id, for reading a typed turn's reply aloud (implementation choice).
+    spoken: dict[str, str] = field(default_factory=dict)
+    greeted: bool = False  # the opening line has been spoken (voice or read-aloud); it is spoken once
     last_touched_monotonic: float = field(default_factory=time.monotonic)
 
     def log(self, entry: dict[str, Any]) -> dict[str, Any]:
@@ -87,6 +110,22 @@ class _TracingPlanner:
             result = await self.provider.plan_turn(**kwargs)
             span.add_event("T3_first_model_output")
             return result
+
+    def __getattr__(self, name: str) -> Any:
+        # compose_reply (natural wording) when the provider has it; absent otherwise, so the draft is spoken
+        if name == "compose_reply":
+            compose = getattr(self.provider, "compose_reply", None)
+            if compose is None:
+                raise AttributeError(name)
+
+            async def traced(**kwargs: Any) -> Any:
+                with tracer().start_as_current_span(
+                    "llm_wording", attributes={"session_id": self.session_id, "turn_epoch": self.epoch}
+                ):
+                    return await compose(**kwargs)
+
+            return traced
+        raise AttributeError(name)
 
 
 class SessionBoundary:
@@ -177,8 +216,16 @@ class SessionBoundary:
         return record
 
     async def create_session(
-        self, *, verified: bool = True, fixture_session_id: str | None = None, customer_id: str | None = None
+        self,
+        *,
+        verified: bool = True,
+        fixture_session_id: str | None = None,
+        customer_id: str | None = None,
+        locale_hint: str | None = None,
     ) -> SessionView:
+        """A new call. ``locale_hint`` is the language the caller's number suggests
+        (:func:`~voxcare.locales.caller_number_locale`): the opening is said in it and it settles an undecided
+        first turn, but the caller's own words still decide the call language. The number itself is not kept."""
         if fixture_session_id is not None and fixture_session_id not in FIXTURE_SESSIONS:
             raise ValueError("unknown fixture session")
         session_id = fixture_session_id or f"SES-{uuid.uuid4().hex}"
@@ -204,12 +251,22 @@ class SessionBoundary:
             "fixture": fixture_session_id is not None,
             "verified": customer is not None,
             "verification_mode": "verified" if verified else "unverified",
+            # None until the caller's first words decide it (VOXCARE_CALL_LOCALE=auto); fixed otherwise.
+            "locale": fixed_call_locale(),
+            "locale_hint": locale_hint if locale_hint in (VI, EN) else None,
         }
         if fixture_session_id:
             await self._drop_local(session_id)
         await self.runtime.store.put_session(record)
-        self._ensure_local(session_id).log(
-            activity.session_entry(customer_id=customer, verification_mode=record["verification_mode"])
+        local = self._ensure_local(session_id)
+        greeting = copy.greeting_for(record["locale"], record["locale_hint"])
+        local.spoken[copy.GREETING_TURN_ID] = " ".join(
+            speakable(text, locale) for locale, text in copy.greeting_lines(record["locale"], record["locale_hint"])
+        )
+        local.log(
+            activity.session_entry(
+                customer_id=customer, verification_mode=record["verification_mode"], greeting=greeting
+            )
         )
         return self._view(record, self._local[session_id])
 
@@ -230,7 +287,9 @@ class SessionBoundary:
             return None
         await self.runtime.store.delete_session(session_id)
         await self._drop_local(session_id)
-        return await self.create_session(verified=record.get("verification_mode", "verified") == "verified")
+        return await self.create_session(
+            verified=record.get("verification_mode", "verified") == "verified", locale_hint=record.get("locale_hint")
+        )
 
     def issue_token(self, session: SessionView | Mapping[str, Any], *, probe: bool = False) -> str:
         session_id = session["session_id"] if isinstance(session, Mapping) else session.session_id
@@ -283,6 +342,21 @@ class SessionBoundary:
         local.log(activity.event_entry(summary, activity.audit_step(event)))
         return event
 
+    async def note_turn_judge_fallback(self, session_id: str, reason: str, *, turn_id: str | None = None) -> None:
+        """The remote turn judge could not answer, so turns end on the baseline rule (turns.fallback)."""
+        if await self._record(session_id) is None:
+            return
+        local = self._ensure_local(session_id)
+        local.trace.record_observation(
+            session_id=session_id, event_type="turn_judge_fallback", turn_id=turn_id, reason=reason
+        )
+        local.log(
+            activity.event_entry(
+                "Turn judge unavailable: turns now end when the transcript is final and the caller is quiet",
+                activity.step("note", f"Reason: {reason}. Set VOXCARE_TURN_MODE=baseline to skip the judge."),
+            )
+        )
+
     async def session_trace(self, session_id: str) -> tuple[Mapping[str, Any], ...] | None:
         if await self._record(session_id) is None:
             return None
@@ -303,6 +377,64 @@ class SessionBoundary:
             "customer_id": record.get("customer_id"),
             "entries": [dict(entry) for entry in self._ensure_local(session_id).activity],
         }
+
+    async def spoken_reply(self, session_id: str, turn_id: str) -> str | None:
+        """What the assistant said on ``turn_id``, as spoken (masked); None for an unknown turn or session.
+
+        ``greeting`` is the opening line; reading it aloud counts as having greeted the caller.
+        """
+        if await self._record(session_id) is None:
+            return None
+        local = self._ensure_local(session_id)
+        if turn_id == copy.GREETING_TURN_ID:
+            local.greeted = True
+        return local.spoken.get(turn_id)
+
+    async def take_greeting(self, session_id: str) -> str | None:
+        """The opening line to speak when the caller first opens the microphone, once per session."""
+        if await self._record(session_id) is None:
+            return None
+        local = self._ensure_local(session_id)
+        if local.greeted:
+            return None
+        local.greeted = True
+        return local.spoken.get(copy.GREETING_TURN_ID)
+
+    async def get_locale(self, session_id: str) -> str | None:
+        """The call language, or None while the caller's first words have not decided it."""
+        record = await self._record(session_id)
+        return normalize_locale(record.get("locale")) if record else None
+
+    async def get_locale_hint(self, session_id: str) -> str | None:
+        """The language the caller's number suggests (the opening's language while undecided), or None."""
+        record = await self._record(session_id)
+        return normalize_locale(record.get("locale_hint")) if record else None
+
+    async def set_locale(self, session_id: str, locale: str, *, source: str = "speech") -> str | None:
+        """Set the call language (first utterance, typed text, configuration, or a clear switch by the caller)."""
+        record = await self._record(session_id)
+        canonical = normalize_locale(locale)
+        if record is None or canonical is None:
+            return None
+        if record.get("locale") == canonical:
+            return canonical
+        record["locale"] = canonical
+        await self.runtime.store.put_session(record)
+        local = self._ensure_local(session_id)
+        name = "Vietnamese" if canonical == VI else "English"
+        how = {
+            "speech": "decided by the caller's first words",
+            "switch": "the caller changed language during the call",
+            "default": "the first words gave no evidence, so the default language applies",
+            "text": "decided by the first typed message",
+            "config": "fixed by VOXCARE_CALL_LOCALE or the available speech models",
+            "caller_number": "the first words gave no evidence, so the language of the caller's number applies",
+        }.get(source, source)
+        local.trace.record_observation(
+            session_id=session_id, event_type="CALL_LANGUAGE_SET", locale=canonical, source=source
+        )
+        local.log(activity.event_entry(f"Call language: {name} ({canonical})", activity.step("state", how)))
+        return canonical
 
     async def session_handoffs(self, session_id: str) -> list[dict[str, Any]] | None:
         if await self._record(session_id) is None:
@@ -352,6 +484,21 @@ class SessionBoundary:
         record = await self._record(session_id, touch=True)
         if record is None:
             return None
+        token = current_locale.set(normalize_locale(record.get("locale"), default_locale()) or default_locale())
+        try:
+            return await self._record_handoff(session_id, record, reason=reason, context=context, turn_epoch=turn_epoch)
+        finally:
+            current_locale.reset(token)
+
+    async def _record_handoff(
+        self,
+        session_id: str,
+        record: dict[str, Any],
+        *,
+        reason: str,
+        context: str | None,
+        turn_epoch: int | None,
+    ) -> Mapping[str, Any] | None:
         local = self._ensure_local(session_id)
         audit_start = len(local.turn_events)
         live = context if context is not None else local.live_transcript
@@ -406,6 +553,53 @@ class SessionBoundary:
     async def handle_turn(
         self, session_id: str, user_text: str, *, source: str = "manual", correlation_id: str | None = None
     ) -> TurnResult:
+        """One caller turn, answered in the call language.
+
+        The language is fixed by the first utterance (voice: :class:`~voxcare.providers.LanguageDetectingAsr`
+        sets it before the transcript arrives; typed text: :func:`~voxcare.locales.text_locale_evidence` on the
+        first message that shows a language) and then holds for the call. A typed turn that shows none ("uh") is
+        answered in the opening's language (the caller's number's, else English) and leaves the decision to the next
+        words; after :data:`MAX_TEXT_LOCALE_DEFERRALS` such turns that language or the default applies. A caller who
+        types a whole request in the other language moves the call to it (:func:`~voxcare.locales.should_switch_typed`,
+        the typed counterpart of the voice switch); English words in a Vietnamese line, or Vietnamese words in an
+        English one, do not. Vietnamese words are glossed to English for the rule layer and the offline planner, in
+        either call language; the caller's own words are what is stored, shown and given to the model.
+        """
+        locale = default_locale()
+        if isinstance(user_text, str) and user_text.strip():
+            record = await self._record(session_id)
+            if record is not None:
+                locale = normalize_locale(record.get("locale")) or ""
+                if not locale:
+                    locale = await self._text_locale(session_id, record, user_text)
+                elif source == "manual" and fixed_call_locale() is None and should_switch_typed(locale, user_text):
+                    locale = EN if locale == VI else VI
+                    await self.set_locale(session_id, locale, source="switch")
+        token = current_locale.set(locale)
+        try:
+            return await self._handle_turn(session_id, user_text, source=source, correlation_id=correlation_id)
+        finally:
+            current_locale.reset(token)
+
+    async def _text_locale(self, session_id: str, record: dict[str, Any], user_text: str) -> str:
+        """The language for a typed turn while the call language is undecided (see :meth:`handle_turn`)."""
+        locale = text_locale_evidence(user_text)
+        if locale is not None:
+            await self.set_locale(session_id, locale, source="text")
+            return locale
+        hint = record.get("locale_hint")
+        deferrals = int(record.get("locale_deferrals", 0)) + 1
+        if deferrals > MAX_TEXT_LOCALE_DEFERRALS:
+            locale = hint or default_locale()
+            await self.set_locale(session_id, locale, source="caller_number" if hint else "default")
+            return locale
+        record["locale_deferrals"] = deferrals
+        await self.runtime.store.put_session(record)
+        return hint or copy.UNDECIDED_GREETING_LOCALE
+
+    async def _handle_turn(
+        self, session_id: str, user_text: str, *, source: str, correlation_id: str | None
+    ) -> TurnResult:
         request_id = correlation_id or str(uuid.uuid4())
         if not isinstance(user_text, str):
             return _result(session_id, request_id, 0, "INVALID_INPUT", "", None)
@@ -445,6 +639,16 @@ class SessionBoundary:
                         )
                     )
             masked = pii.mask(text)
+            if current_locale.get() == VI or has_vietnamese_letters(text):
+                # The rules and the offline planner read English: they get a gloss of the caller's words
+                # ("đơn hàng ORD-1002 ở đâu" -> "order ORD-1002 where"), also for the Vietnamese words in an English
+                # call ("I want to hủy order" -> "want to cancel order", mixed-language review 2026-11-22). History,
+                # the transcript and the model keep the caller's own (masked) words; so does an address.
+                gloss, glossed_terms = gloss_vietnamese(text)
+                terms = (*terms, *glossed_terms)
+                rule_text, rule_masked = gloss, pii.mask(gloss)
+            else:
+                rule_text, rule_masked = text, masked
             await runtime.store.put_session(record)
             local.turn_events.clear()
             _TURN_EPOCH.set(epoch)
@@ -464,9 +668,13 @@ class SessionBoundary:
             "turn", attributes={"session_id": session_id, "turn_epoch": epoch, "source": source}
         ) as span:
             span.add_event("T1_turn_committed")
-            reply = await runtime.dialogue.respond(
-                record, raw_text=text, text=masked, planner=planner, is_current=is_current
-            )
+            words = caller_words.set(masked if rule_text is not text else None)
+            try:
+                reply = await runtime.dialogue.respond(
+                    record, raw_text=rule_text, text=rule_masked, planner=planner, is_current=is_current
+                )
+            finally:
+                caller_words.reset(words)
             span.set_attribute("turn.outcome", reply.outcome)
             if reply.text:
                 span.add_event("T4_text_forwarded_to_tts")
@@ -546,7 +754,7 @@ class SessionBoundary:
         history = list(record.get("history", []))
         history.append({"role": "user", "content": masked})
         if reply.text:
-            history.append({"role": "assistant", "content": reply.text})
+            history.append({"role": "assistant", "content": reply.text, "actions": actions_note(reply.results)})
         record["history"] = history[-MAX_HISTORY_MESSAGES:]
         await runtime.store.put_session(record)
         binding_changed = reply.binding_changed
@@ -563,6 +771,10 @@ class SessionBoundary:
             )
             for result in reply.results
         )
+        if reply.voice:
+            local.spoken[request_id] = reply.voice
+            for stale in list(local.spoken)[:-_SPOKEN_REPLIES_KEPT]:
+                del local.spoken[stale]
         return _result(
             session_id,
             request_id,
@@ -623,13 +835,14 @@ class SessionBoundary:
         return SessionView(
             session_id=record["session_id"],
             customer_id=record.get("customer_id"),
-            locale="en-US",
+            locale=normalize_locale(record.get("locale")) or "auto",
             turn_epoch=max(local.turn_epoch, int(record.get("turn_epoch", 0))),
             state="ready" if configured else "conversation_provider_unavailable",
             provider_availability={"conversation": configured},
             created_at=record["created_at"],
             verified=bool(record.get("customer_id")),
             fixture=bool(record.get("fixture")),
+            greeting=copy.greeting_for(normalize_locale(record.get("locale")), record.get("locale_hint")),
         )
 
 

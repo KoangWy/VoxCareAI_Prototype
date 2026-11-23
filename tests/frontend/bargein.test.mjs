@@ -93,3 +93,13 @@ test('interrupt stops playback immediately and keeps the mic open', () => {
   assert.equal(sources.size, 0);
   assert.equal(voice.transcriptVersion, 0);
 });
+
+test('off (default): mic frames stay in the browser while a reply plays and for its echo tail', async () => {
+  const { micFrameIsEcho } = await import('../../static/vad.js');
+  const activeAudio = { turnId: 'greeting', audioChunkId: 'C1', pendingSources: 1, streamEnded: false };
+  assert.equal(micFrameIsEcho({ activeAudio, nowMs: 1000, echoUntilMs: 0, bargeInMode: 'off' }), true);
+  assert.equal(micFrameIsEcho({ activeAudio: null, nowMs: 1000, echoUntilMs: 1600, bargeInMode: 'off' }), true);
+  assert.equal(micFrameIsEcho({ activeAudio: null, nowMs: 1600, echoUntilMs: 1600, bargeInMode: 'off' }), false);
+  // semantic barge-in streams on: the server judges whether the caller is taking the floor
+  assert.equal(micFrameIsEcho({ activeAudio, nowMs: 1000, echoUntilMs: 1600, bargeInMode: 'semantic' }), false);
+});

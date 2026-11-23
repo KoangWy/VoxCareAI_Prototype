@@ -36,6 +36,8 @@ class VoiceState:
     # Providers.
     asr: Any = None
     tts: Any = None
+    # One voice per call language while the caller's language is undecided (detect from first words).
+    tts_by_locale: dict[str, Any] = field(default_factory=dict)
     asr_task: asyncio.Task | None = None
     audio_bytes: int = 0
     # Fences.
@@ -54,6 +56,10 @@ class VoiceState:
     turn_opened_monotonic_ms: int | None = None
     turn_completed: bool = False
     asr_final: bool = False
+    # Words of a committed turn whose reply has not reached the caller yet. A
+    # new onset before the reply (barge-in off retires it) folds them into the
+    # next turn instead of dropping them, so a pause never erases the question.
+    unanswered_text: str = ""
     # Local-VAD observation: silence reported by the browser at quiet, plus
     # the server time it arrived, so later judgments see the silence grow.
     vad_quiet: bool = False
@@ -66,6 +72,10 @@ class VoiceState:
     assistant_speaking: bool = False
     assistant_speech_text: str | None = None
     barge_in_held: bool = False
+    # When the listener will have heard the last assistant sample sent so far (server clock, real-time playback
+    # from the first chunk), and how many echo frames were kept from the recognizer meanwhile.
+    playback_until_ms: int = 0
+    echo_frames_dropped: int = 0
     # Background work.
     response_tasks: set[asyncio.Task] = field(default_factory=set)
     evaluation_tasks: set[asyncio.Task] = field(default_factory=set)
@@ -110,6 +120,15 @@ class VoiceState:
         if new_turn_id:
             self.current_turn_id = str(uuid.uuid4())
 
+    def carry_unanswered(self) -> str:
+        """Seed a freshly reset turn with the unanswered words (returns them, or ``""``)."""
+        carried, self.unanswered_text = self.unanswered_text.strip(), ""
+        if carried:
+            self.finalized_segments.append({"text": carried, "identity": None})
+            self.transcript = carried[-MAX_TRANSCRIPT_CHARS:]
+            self.transcript_stable_ratio = 1.0
+        return carried
+
     def retire_audio(self) -> None:
         """Invalidate the assistant reply currently streaming (if any)."""
         self.audio_generation += 1
@@ -118,6 +137,7 @@ class VoiceState:
         self.assistant_speaking = False
         self.assistant_speech_text = None
         self.barge_in_held = False
+        self.playback_until_ms = 0
 
     def apply_transcript(self, text: str, *, is_final: bool, segment_id: float | None) -> None:
         """Fold one ASR update into the bounded active transcript.

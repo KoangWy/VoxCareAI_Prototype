@@ -31,9 +31,28 @@ _PHONE = re.compile(
 )
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _US_DATE = re.compile(r"\b(0?[1-9]|1[0-2])/(0?[1-9]|[12]\d|3[01])/(19|20)\d{2}\b")
+_BIRTH_CONTEXT = re.compile(r"\b(?:born|birth\w*|d\.?o\.?b\.?|age)\b[^.\n]{0,30}$", re.IGNORECASE)
+
+
+def _mask_birth_dates(text: str) -> str:
+    """A month/day/year date is a date of birth only when the words before it say so ("born 03/15/1990").
+
+    Business dates are not personal data: the policy's "purchased between 01/11/2022 and 31/03/2026" had been
+    masked, spoken as "redacted DOB" and hidden from the wording model (live test 2026-11-15, B1).
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        before = text[max(0, match.start() - 40) : match.start()]
+        return "[REDACTED_DOB]" if _BIRTH_CONTEXT.search(before) else match.group(0)
+
+    return _US_DATE.sub(replace, text)
+
+
 _SSN = re.compile(r"(?<!\d)(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?!\d)")
 _NAME_LABEL = re.compile(
     r"\b(my name is|name is|full name is|I'm|I am|this is)\s+"
+    # the assistant's and the retailer's own names are not personal data ("Hello, this is VoxCare")
+    r"(?!(?:VoxCare|VoxCom)\b)"
     r"([A-ZÀ-Þ][A-Za-zÀ-ÿ'-]*(?:\s+[A-ZÀ-Þ][A-Za-zÀ-ÿ'-]*){0,2})"
 )
 _ADDRESS_LABEL = re.compile(r"\b(my address is|address is|I live at|deliver (?:it )?to)\s+([^,.!?;]+)", re.IGNORECASE)
@@ -131,7 +150,7 @@ def mask_pii(text: str) -> str:
     masked = _ADDRESS_LABEL.sub(lambda match: f"{match.group(1)} [REDACTED_ADDRESS]", masked)
     masked = _EMAIL.sub("[REDACTED_EMAIL]", masked)
     masked = _mask_cards(masked)
-    masked = _US_DATE.sub("[REDACTED_DOB]", masked)
+    masked = _mask_birth_dates(masked)
     masked = _SSN.sub("[REDACTED_SSN]", masked)
     masked = _STREET_ADDRESS.sub("[REDACTED_ADDRESS]", masked)
     masked = _mask_phones(masked)

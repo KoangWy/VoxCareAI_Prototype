@@ -32,14 +32,16 @@ async def test_open_policy_decisions_get_only_their_fallback_line(text, line):
     assert planner.seen == []  # the model is not consulted on an undecided topic
 
 
-async def test_cancel_on_a_shipped_order_gets_opd_03_and_records_the_request():
+async def test_a_shipped_order_can_no_longer_be_cancelled():
+    # owner decision 2026-11-20: once shipped, a cancel is refused; nothing is recorded, no one is asked to step in
     boundary, runtime = await _boundary()
     session = await boundary.create_session()
     result = await boundary.handle_turn(session.session_id, "Please cancel ORD-1002")
     assert result.assistant_text == copy.OPD_03_CANCEL_SHIPPED
+    assert "can no longer be cancelled" in result.assistant_text
     order = await runtime.repository.get_order_by_code("ORD-1002")
     assert (order["status"], order["version"]) == ("shipped", 3)  # no state change
-    assert [a["outcome_code"] for a in await runtime.repository.list_agent_activity(session.session_id)] == ["QUEUED"]
+    assert await runtime.repository.list_agent_activity(session.session_id) == []
 
 
 async def test_handoff_offer_after_a_policy_miss_is_accepted_with_yes():

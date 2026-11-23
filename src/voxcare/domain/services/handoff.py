@@ -19,8 +19,9 @@ Ids: the first request of a fixture session uses the fixture values
 
 from __future__ import annotations
 
+import logging
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC
 from typing import Any
@@ -51,12 +52,27 @@ class HandoffContext:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+logger = logging.getLogger("voxcare.handoff")
+
+
 class HandoffService:
     def __init__(self, repository: Repository, store: RedisStore, audit: AuditWriter, clock: Clock) -> None:
         self.repository = repository
         self.store = store
         self.audit = audit
         self.clock = clock
+        # Optional hooks for a human queue; this prototype records the handoff in agent_activity and Redis only.
+        self.ticket_sink: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
+        self.ticket_taken: Callable[[str], Awaitable[bool]] | None = None
+
+    async def _ticket_free(self, ticket: str) -> bool:
+        if self.ticket_taken is None:
+            return True
+        try:
+            return not await self.ticket_taken(ticket)
+        except Exception:  # the queue being unreachable must not block a handoff
+            logger.warning("ticket lookup failed", exc_info=True)
+            return True
 
     async def _ids(self, context: HandoffContext) -> tuple[str, str]:
         if context.fixture_session and await self.store.get_handoff(FIXTURE_HANDOFF_ID) is None:
@@ -68,7 +84,11 @@ class HandoffService:
         for _ in range(50):
             number = f"{secrets.randbelow(9000) + 1000}"
             handoff_id = f"HND-{local:%Y%m%d}-{local:%H%M}-{number}"
-            if handoff_id not in existing and await self.store.get_handoff(handoff_id) is None:
+            if (
+                handoff_id not in existing
+                and await self.store.get_handoff(handoff_id) is None
+                and await self._ticket_free(f"TICK-CS-{number}")
+            ):
                 return handoff_id, f"TICK-CS-{number}"
         raise RuntimeError("could not allocate a handoff id")
 
@@ -118,6 +138,11 @@ class HandoffService:
             "created_at": now.isoformat(),
         }
         await self.store.put_handoff(packet)
+        if self.ticket_sink is not None:
+            try:
+                await self.ticket_sink(packet)
+            except Exception:  # the handoff itself is already recorded (Redis + AgentActivity)
+                logger.warning("handoff %s was not queued as a ticket", handoff_id, exc_info=True)
         await self.audit.write(
             session_id=context.session_id,
             action_name=ActionName.HANDOFF_REQUEST_RECORDED,

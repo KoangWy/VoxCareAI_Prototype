@@ -105,7 +105,7 @@ test('contract: every protocol-v2 server type has a client case (no dead names)'
   // (turn_deadline, policy_result, playback_failed) must NOT be known —
   // the Python contract test enforces the same list both ways.
   const serverEmitted = [
-    'session', 'voice_started', 'transcript_partial', 'transcript_final',
+    'session', 'voice_started', 'language_detected', 'transcript_partial', 'transcript_final',
     'turn_control', 'recovery_required', 'turn', 'audio_chunk', 'audio_start',
     'audio_end', 'interrupt', 'provider_unavailable', 'playback_ack_recorded',
     'playback_failed_recorded', 'voice_stopping', 'session_reset', 'error',
@@ -158,4 +158,22 @@ test('playback ack stays honest: server-labelled client-clock time, never acoust
   const ack = effects.find((e) => e.kind === 'playback-ack');
   assert.equal(ack.ttfaMs, 410.5);
   assert.equal(ack.ttfaStatus, 'measured_client_clock');
+});
+
+test('a COMMIT after recovery_required withdraws the recovery choices', () => {
+  const state = createVoiceState();
+  reduceMessage(state, { type: 'recovery_required', hold_episode_id: 'h-1' });
+  assert.equal(state.actionsVisible, true);
+  const effects = reduceMessage(state, {
+    type: 'turn_control', turn_id: 't-1', state: 'COMMIT', reason: 'quiet_cap_commit_after_degrade', hold_episode_id: 'h-1',
+  });
+  assert.equal(state.actionsVisible, false);
+  assert.equal(state.currentHoldEpisodeId, null);
+  assert.ok(effects.some((e) => e.kind === 'hide-actions'));
+});
+
+test('a COMMIT with no choices on screen adds no hide effect', () => {
+  const state = createVoiceState();
+  const effects = reduceMessage(state, { type: 'turn_control', turn_id: 't-1', state: 'COMMIT', reason: 'jev_complete_and_vad_quiet' });
+  assert.ok(!effects.some((e) => e.kind === 'hide-actions'));
 });

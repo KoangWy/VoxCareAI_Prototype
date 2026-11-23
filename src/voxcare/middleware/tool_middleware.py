@@ -17,6 +17,7 @@ The model has zero database connectivity: a call is only a proposal.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ from .throttle import CatalogThrottle
 logger = logging.getLogger("voxcare.middleware")
 
 TOOL_RETRY_MAX = 1
+_TV_WORD = re.compile(r"\b(?:tvs?|televisions?)\b", re.IGNORECASE)
 _ORDER_SCOPED_TOOLS = frozenset({"lookup_order_details", "track_shipment_status"})
 
 
@@ -211,7 +213,35 @@ class ToolMiddleware:
         failed = internal.get("error_code") in (ErrorCode.SERVICE_TIMEOUT, ErrorCode.SERVICE_ERROR)
         mark("service", "fail" if failed else "pass", "; ".join(notes) or None)
 
-        if name == "search_catalog" and internal.get("outcome") == "SUCCESS":
+        if name == "search_catalog" and internal.get("outcome") == "SUCCESS" and not args.get("keyword"):
+            # a category browse reads back a short list (best first: what the caller named - a TV rather than the
+            # soundbar in the same category - then in stock (a low-stock model still counts), then cheapest)
+            wants_tv = bool(_TV_WORD.search(context.user_text or ""))
+            rows = sorted(
+                internal.get("results", []),
+                key=lambda row: (
+                    wants_tv and not _TV_WORD.search(str(row.get("product_name", ""))),
+                    row.get("availability") == "out_of_stock",
+                    row.get("price_vnd", 0),
+                ),
+            )
+            if wants_tv and any(_TV_WORD.search(str(row.get("product_name", ""))) for row in rows):
+                rows = [row for row in rows if _TV_WORD.search(str(row.get("product_name", "")))]
+            picked = await self.throttle.admit_browse(context.session_id, [row["sku"] for row in rows])
+            if not picked:
+                mark("throttle", "fail", "browse window spent")
+                return await self._throttled(
+                    context, name, args, reason="browse_window", stripped=stripped, skus=[row["sku"] for row in rows]
+                )
+            keep = set(picked)
+            internal = {
+                **internal,
+                "results": [row for row in rows if row["sku"] in keep],
+                "_matched": len(rows),
+            }
+            if self.throttle.enabled:
+                mark("throttle", "pass")
+        elif name == "search_catalog" and internal.get("outcome") == "SUCCESS":
             skus = [row["sku"] for row in internal.get("results", [])]
             if not await self.throttle.admit(context.session_id, skus):
                 mark("throttle", "fail", f"more than {self.throttle.distinct_skus} distinct SKUs in the window")

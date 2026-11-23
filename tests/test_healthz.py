@@ -58,3 +58,11 @@ def test_healthz_confirms_a_wss_handshake_within_two_seconds(live_server):
     assert response.status_code == 200, body
     assert body["components"]["wss_handshake"]["ok"] is True
     assert body["components"]["wss_handshake"]["handshake_ms"] < 2000 and elapsed < 2.0
+
+
+def test_wss_probe_does_not_depend_on_the_callers_host_header(live_server):
+    """Behind a published container port the Host header names a port nothing listens on in here."""
+    response = httpx.get(f"{live_server}/healthz?wss=1", headers={"Host": "127.0.0.1:1"}, timeout=5)
+    body = response.json()
+    assert response.status_code == 200, body
+    assert body["components"]["wss_handshake"]["ok"] is True

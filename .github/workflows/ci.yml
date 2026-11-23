@@ -45,3 +45,26 @@ jobs:
           node-version: 22
       - run: npm test
       - run: npm run check:static
+
+  image:
+    # Builds the deployment image and boots the whole docker-compose.prod.yml stack once.
+    # No provider key is used: the rule-based planner and the hashing embedder need no network.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write a throwaway environment file
+        run: |
+          sed -e 's/^SITE_ADDRESS=.*/SITE_ADDRESS=:80/'               -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ciOnlyPassword0000/'               -e 's/^SESSION_TOKEN_SECRET=.*/SESSION_TOKEN_SECRET=ci-only-secret-0123456789abcdef0123456789abcdef/'               -e 's/^VOXCOM_ADMIN_PASSWORD=.*/VOXCOM_ADMIN_PASSWORD=Ci-only-Admin-2026/'               -e 's/^VOXCARE_POLICY_EMBEDDING=.*/VOXCARE_POLICY_EMBEDDING=hashing/'               -e 's/^VOXCARE_CONVERSATION_PROVIDER=.*/VOXCARE_CONVERSATION_PROVIDER=keyword/'               deploy/.env.production.example > deploy/.env.production
+      - name: Validate the compose file
+        run: docker compose -f docker-compose.prod.yml --env-file deploy/.env.production config --quiet
+      - name: Build and start the stack
+        run: docker compose -f docker-compose.prod.yml --env-file deploy/.env.production up -d --build --wait --wait-timeout 240
+      - name: Smoke test
+        run: |
+          curl -fsS http://127.0.0.1:8000/healthz
+          curl -fsS -o /dev/null http://127.0.0.1/shop
+          curl -fsS -o /dev/null http://127.0.0.1/backoffice
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/healthz)" = "404"
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml --env-file deploy/.env.production logs --no-color --tail 200

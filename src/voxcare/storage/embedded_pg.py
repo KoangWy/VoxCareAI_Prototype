@@ -245,10 +245,28 @@ class EmbeddedPostgres:
                 f"the embedded PostgreSQL did not start within {self.start_timeout_s} s. "
                 f"Last lines of {self.log_file}:\n{self._log_tail()}"
             ) from exc
+        self._wait_until_accepting()
         self.owned = True
         self.owner_file.write_text(str(os.getpid()), encoding="utf-8")
         atexit.register(self.stop)
         return self.dsn
+
+    def _wait_until_accepting(self) -> None:
+        """After a crash ``pg_ctl -w`` can return while WAL replay is still running; wait for a real connection."""
+        import psycopg
+
+        deadline = time.monotonic() + self.start_timeout_s
+        while True:
+            try:
+                psycopg.connect(self.dsn, connect_timeout=3).close()
+                return
+            except psycopg.OperationalError as exc:
+                if time.monotonic() >= deadline:
+                    raise EmbeddedPostgresError(
+                        f"the embedded PostgreSQL did not accept connections within {self.start_timeout_s} s. "
+                        f"Last lines of {self.log_file}:" + chr(10) + self._log_tail()
+                    ) from exc
+                time.sleep(0.25)
 
     def stop(self) -> None:
         """Fast, clean shutdown (``pg_ctl stop -m fast``) of a server this process owns; idempotent."""

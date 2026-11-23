@@ -37,7 +37,7 @@ class Embedder(Protocol):
 
 
 # Calibrated thresholds on the labeled set in scripts/calibrate_policy_threshold.py (see docs/POLICY_RETRIEVAL.md).
-CALIBRATED_THRESHOLDS = {"minilm": 0.32, "hashing": 0.09}
+CALIBRATED_THRESHOLDS = {"minilm": 0.32, "hashing": 0.08}  # hashing re-measured for policy v3.0 (29 clauses)
 DESIGN_THRESHOLD = 0.70
 
 
@@ -47,12 +47,19 @@ class MiniLMEmbedder:
     name = "minilm"
 
     def __init__(self) -> None:
-        from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+        from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
 
-        self._function = DefaultEmbeddingFunction()
+        # One kept ONNX session: chromadb's DefaultEmbeddingFunction builds a new ONNXMiniLM_L6_V2 (model + tokenizer
+        # load, ~0.6 s in the container) on every call, so each policy question ran close to the 1.5 s tool timeout
+        # and timed out twice under load (SERVICE_TIMEOUT, 2026-11-20).
+        self._model = ONNXMiniLM_L6_V2(preferred_providers=["CPUExecutionProvider"])
+        # Chroma pads every input to 256 tokens; with masked mean pooling an unpadded single text gives the same
+        # vector (max diff 0.0 measured) at ~15 ms instead of ~110 ms. Texts are embedded one by one so no batch
+        # padding is needed; truncation at 256 tokens is kept.
+        self._model.tokenizer.no_padding()
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        return [list(map(float, vector)) for vector in self._function(list(texts))]
+        return [list(map(float, self._model([text])[0])) for text in texts]
 
 
 _STOP = frozenset(

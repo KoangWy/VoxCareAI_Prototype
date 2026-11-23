@@ -88,6 +88,11 @@ class TurnConfig:
     jev_timeout_ms: int = 150
     hold_deadline_ms: int = 3000
     max_noncommit_evaluations: int = 2
+    # The HOLD deadline runs from the first quiet+final observation. Before that the caller is still talking (or the
+    # recogniser is behind): an onset-armed deadline is re-armed instead of degrading, up to this cap from onset
+    # (live test 2026-11-15: with the opening greeting playing, the final came 9.3 s after onset and the turn
+    # degraded into a Finish prompt although the words were complete).
+    max_unanchored_hold_ms: int = 30_000
     turn_complete_threshold: float = 0.72
     holding_floor_threshold: float = 0.50
     addressed_to_agent_threshold: float = 0.50
@@ -162,6 +167,7 @@ class _Episode:
     latest_request_id: str | None = None
     latest_input: TurnInput | None = None
     degraded: bool = False
+    latest_scores: Mapping[str, float] | None = None
 
 
 def effective_turn_complete_threshold(quiet_ms: int | None, config: TurnConfig, *, holding: bool = False) -> float:
@@ -198,6 +204,11 @@ class TurnController:
         self.config = config or TurnConfig()
         self._episodes: dict[str, _Episode] = {}
 
+    def take_judge_notice(self) -> str | None:
+        """A fallback judge's latest switch reason (see ``turns.fallback``), once; None for other judges."""
+        take = getattr(self._judge, "take_notice", None)
+        return take() if callable(take) else None
+
     async def evaluate(self, turn: TurnInput) -> TurnDecision:
         now = turn.timestamp_ms()
         episode = self._get_or_start(turn, now)
@@ -205,7 +216,11 @@ class TurnController:
             return self._decision(episode, "HOLD", "stale_turn", now)
         episode.latest_input = turn
         if episode.degraded:
+            finished = self._finish_on_silence(episode, turn, now)
+            if finished is not None:
+                return finished
             return self._decision(episode, "DEGRADED", "awaiting_caller_choice", now)
+        self._rearm_unanchored(episode, now)
         if now >= episode.deadline_ms:
             return self._degrade(episode, "hold_deadline", now)
         if not turn.transcript.strip():
@@ -308,6 +323,49 @@ class TurnController:
         episode.active_request_id = None
         return self._decision(episode, "COMMIT", "jev_complete_and_vad_quiet", completed_at, scores=scores)
 
+    def _finish_on_silence(self, episode: _Episode, turn: TurnInput, now: int) -> TurnDecision | None:
+        """A degraded episode still closes on the quiet cap (the same rule as
+        ``quiet_cap_commit``): words were heard, the mic has been quiet for
+        ``silence_cap_ms`` and the last verdict (if any) neither held the
+        floor nor pointed away from the agent. The caller is never left
+        waiting on a button for a question they already finished asking."""
+        if not turn.local_vad_quiet or not turn.transcript.strip():
+            return None
+        if (turn.silence_ms or 0) < self.config.silence_cap_ms:
+            return None
+        scores = episode.latest_scores
+        if scores is not None and (
+            scores.get("holding_floor", 0.0) >= self.config.holding_floor_threshold
+            or scores.get("addressed_to_agent", 0.0) < self.config.addressed_to_agent_threshold
+        ):
+            return None
+        episode.degraded = False
+        episode.active_request_id = None
+        event = _audit_event(
+            session_id=episode.session_id,
+            epoch=episode.turn_epoch,
+            episode=episode,
+            action_name="TURN_COMPLETION_FALLBACK_RESOLVED",
+            outcome_status="SUCCESS",
+            payload={
+                "resolution": "SILENCE_CAP_FINISH",
+                "hold_episode_id": episode.hold_episode_id,
+                "decision_request_id": episode.latest_request_id,
+                "turn_epoch": episode.turn_epoch,
+                "silence_ms": turn.silence_ms,
+            },
+            now_ms=now,
+            response={
+                "turn_state": "COMMIT",
+                "resolution": "SILENCE_CAP_FINISH",
+                "business_confirmation": False,
+                "live_transfer": False,
+            },
+        )
+        return self._decision(
+            episode, "COMMIT", "quiet_cap_commit_after_degrade", now, audit_event=event, scores=scores
+        )
+
     def _should_interrupt(self, turn: TurnInput, scores: Mapping[str, float]) -> bool:
         """Stage 2 of semantic barge-in: only a deliberate floor grab while the
         assistant is speaking interrupts; backchannels never do."""
@@ -376,9 +434,21 @@ class TurnController:
             return TurnDecision("HOLD", "stale_deadline", turn_epoch, hold_episode_id, None, 0, 0, None)
         if episode.degraded:
             return self._decision(episode, "DEGRADED", "awaiting_caller_choice", now)
+        self._rearm_unanchored(episode, now)
         if now < episode.deadline_ms:
             return self._decision(episode, "HOLD", "deadline_not_reached", now)
         return self._degrade(episode, "hold_deadline", now)
+
+    def _rearm_unanchored(self, episode: _Episode, now: int) -> None:
+        """No quiet+final observation yet: the caller has not yielded, so the onset deadline is pushed back."""
+        if (
+            not episode.anchored
+            and now >= episode.deadline_ms
+            and now - episode.started_ms < self.config.max_unanchored_hold_ms
+        ):
+            episode.deadline_ms = min(
+                now + self.config.hold_deadline_ms, episode.started_ms + self.config.max_unanchored_hold_ms
+            )
 
     async def resolve_fallback(
         self,
@@ -485,6 +555,8 @@ class TurnController:
     ) -> TurnDecision:
         episode.active_request_id = None
         episode.noncommit_count += 1
+        if scores is not None:
+            episode.latest_scores = dict(scores)
         if episode.noncommit_count >= self.config.max_noncommit_evaluations:
             return self._degrade(episode, "noncommit_limit", now, scores)
         # Re-arm the absolute deadline on each quiet HOLD verdict (reference

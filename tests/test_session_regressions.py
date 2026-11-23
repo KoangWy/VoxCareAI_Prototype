@@ -85,7 +85,13 @@ async def test_unknown_fault_offers_a_technician_request_and_yes_records_it(runt
     await boundary.handle_turn(sid, "my TV is broken")
     offer = await boundary.handle_turn(sid, "it makes a buzzing noise")
     assert offer.outcome == "REPAIR_UNKNOWN_SYMPTOM" and _codes(offer) == ["REPAIR_SYMPTOM"]
-    assert offer.assistant_text.startswith("I cannot diagnose that symptom by phone.")
+    # the recognised fault is named back (log SES-b084bbd8) instead of "I cannot diagnose that symptom"
+    assert offer.assistant_text.startswith("I'm sorry about the noise from your TV.")
+
+    vague = await boundary.handle_turn(sid, "my fridge is broken")
+    assert vague.outcome == "REPAIR_QUESTION"
+    unrecognised = await boundary.handle_turn(sid, "the door feels odd")
+    assert unrecognised.assistant_text.startswith("I cannot diagnose that symptom by phone.")
 
     accepted = await boundary.handle_turn(sid, "yes please")
     assert accepted.outcome == "HANDOFF_REQUEST_RECORDED"
@@ -124,7 +130,7 @@ async def test_voucher_list_request_gets_a_capability_answer_and_no_clarificatio
 @pytest.mark.parametrize(
     ("question", "topic"),
     [
-        ("is installation free for my washing machine", "installation free for your washing machine"),
+        ("is installation free for my washing machine", "whether installation is free for your washing machine"),
         (
             "Do you accept trade-ins for 10-year-old microwave ovens with cash back?",
             "trade-ins for 10-year-old microwave ovens with cash back",
@@ -144,7 +150,7 @@ async def test_vague_policy_question_lists_the_policy_topics(runtime):
     session = await boundary.create_session(verified=True)
     result = await boundary.handle_turn(session.session_id, "tell me your policies")
     assert result.outcome == "CAPABILITY_ANSWER" and _codes(result) == ["POLICY_TOPICS"]
-    assert "delivery fees, installation, warranty, and returns or exchanges" in result.assistant_text
+    assert "delivery, installation, warranty, returns and refunds, orders and cancellations" in result.assistant_text
 
 
 async def test_delivery_charge_question_falls_back_to_shipping_policy(runtime):
@@ -160,7 +166,7 @@ async def test_damaged_box_wording_reaches_the_opd_05_line(runtime):
     session = await boundary.create_session(verified=True)
     result = await boundary.handle_turn(session.session_id, "The box arrived damaged")
     assert result.outcome == "OPD_FALLBACK"
-    assert result.assistant_text.startswith("I will note this cosmetic report for our warranty team.")
+    assert result.assistant_text.startswith("Sorry about the damage.") and "within 48 hours" in result.assistant_text
 
 
 async def test_keyword_planner_reads_purchase_history_questions():
@@ -270,7 +276,7 @@ async def test_compare_with_no_skus_is_replaced_by_the_keyword_plan(runtime):
     assert _codes(result) == ["KEYWORD_FALLBACK"]
     assert _tools(result) == ["search_catalog", "compare_products", "apply_voucher"]
     assert result.assistant_text == (
-        "Samsung 55: 11,490,000 VND. LG 55: 18,990,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
+        "Samsung 55: 11,490,000 VND. LG 55: 23,690,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
     )
 
 
@@ -299,7 +305,7 @@ async def test_a_named_voucher_the_model_skipped_is_still_checked(runtime):
     assert _codes(result) == ["MODEL_PLAN"]
     assert _tools(result) == ["compare_products", "apply_voucher"]
     assert result.assistant_text == (
-        "Samsung 55: 11,490,000 VND. LG 55: 18,990,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
+        "Samsung 55: 11,490,000 VND. LG 55: 23,690,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
     )
 
 
@@ -447,7 +453,7 @@ async def test_compare_request_without_a_comparison_runs_the_keyword_plan(runtim
     )
     assert _codes(result) == ["KEYWORD_FALLBACK"]
     assert result.assistant_text == (
-        "Samsung 55: 11,490,000 VND. LG 55: 18,990,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
+        "Samsung 55: 11,490,000 VND. LG 55: 23,690,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
     )
 
 

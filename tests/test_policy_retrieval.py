@@ -29,28 +29,36 @@ def _service(name: str) -> PolicyService:
     return PolicyService(_STORES[name], threshold=CALIBRATED_THRESHOLDS[name])
 
 
-def test_corpus_has_exactly_nine_fictional_clauses_with_headers():
+def test_corpus_is_built_from_the_policy_document_and_every_clause_is_fictional():
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "sync_policy_corpus.py"
+    spec = importlib.util.spec_from_file_location("sync_policy_corpus", script)
+    assert spec is not None and spec.loader is not None
+    sync = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sync)
+    built = sync.render(sync.build(sync.DOCUMENT.read_text(encoding="utf-8")))
+    assert sync.CORPUS.read_text(encoding="utf-8").replace("\r\n", "\n") == built  # == the policy document
     corpus = load_corpus()
     clauses = corpus["clauses"]
-    assert [c["policy_id"] for c in clauses] == [
-        "POL-SHIP-001",
-        "POL-SHIP-002",
-        "POL-INST-001",
-        "POL-INST-002",
-        "POL-WAR-001",
-        "POL-WAR-002",
-        "POL-WAR-003",
-        "POL-RET-001",
-        "POL-RET-002",
-    ]
+    ids = [c["policy_id"] for c in clauses]
+    assert len(ids) == 29 and ids[:2] == ["POL-SHIP-001", "POL-SHIP-002"] and ids[-1] == "POL-SUP-004"
     header = (
-        "[Fictional VoxCom Demo Policy v1.0, Market: VN, Language: EN, Channel: Voice CSKH, "
+        "[Fictional VoxCom Demo Policy v3.0, Market: VN, Language: EN, Channel: Voice CSKH, "
         "Scope: Consumer Electronics]"
     )
     for clause in clauses:
         assert clause["header"] == header and clause["is_fictional"] is True
-        assert clause["corpus_id"] == "VOXCOM-DEMO-POLICY-V1" and clause["clause_version"] == "1.0-demo"
-        assert clause["category"] in {"SHIPPING", "INSTALLATION", "WARRANTY", "RETURNS"}  # never ALL
+        assert clause["corpus_id"] == "VOXCOM-DEMO-POLICY-V1" and clause["clause_version"] == "3.0-demo"
+        assert clause["category"] in {
+            "SHIPPING",
+            "INSTALLATION",
+            "WARRANTY",
+            "RETURNS",
+            "ORDERS",
+            "SUPPORT",
+        }  # never ALL
 
 
 @pytest.mark.parametrize("embedding", EMBEDDINGS)
@@ -103,3 +111,58 @@ def test_collection_metadata_and_flattened_applicability():
     assert metadata["category"] == "INSTALLATION" and metadata["pc_TV_AV"] is True and metadata["pc_KITCHEN"] is False
     assert metadata["brand_ALL"] is True and metadata["is_fictional"] is True
     assert record["documents"][0].startswith("Standard complimentary installation service covers")
+
+
+@pytest.mark.parametrize("embedding", EMBEDDINGS)
+@pytest.mark.parametrize(
+    ("query", "category", "clause"),
+    [
+        ("What happens if the courier cannot reach me for delivery?", "SHIPPING", "POL-SHIP-003"),
+        ("Can I change my installation appointment after the technician has left?", "INSTALLATION", "POL-INST-003"),
+        ("Is my small LG TV serviced at home or do I bring it in?", "WARRANTY", "POL-WAR-002"),
+        ("How long is the Panasonic warranty, does it depend on where it was made?", "WARRANTY", "POL-WAR-003"),
+        ("Who decides if my return is approved?", "RETURNS", "POL-RET-003"),
+        ("Can the assistant place an order for me?", "ORDERS", "POL-ORD-001"),
+        ("Can I cancel my order after it has been shipped?", "ORDERS", "POL-ORD-003"),
+        ("Why do you need my phone number before telling me about my order?", "SUPPORT", "POL-SUP-001"),
+        ("How do you protect my personal data?", "SUPPORT", "POL-SUP-002"),
+    ],
+)
+async def test_policy_v2_clauses_are_retrieved(embedding, query, category, clause):
+    """Clauses added by policy v2.0 (report of November 2026), under their new or existing categories."""
+    result = await _service(embedding).retrieve(query, category)
+    assert result["outcome"] == "SUCCESS", result
+    assert clause in [c["clause_id"] for c in result["clauses"]]
+
+
+def test_policy_v2_warranty_terms_follow_the_report():
+    """Report §4.1.4: LG TVs under 32 inches and refrigerators under 70 litres are carry-in; Panasonic by origin."""
+    clauses = {c["policy_id"]: c["content_en"] for c in load_corpus()["clauses"]}
+    assert "under 32 inches and refrigerators under 70 liters" in clauses["POL-WAR-002"]
+    assert "country of origin" in clauses["POL-WAR-003"] and "24, 36 or 12 months" in clauses["POL-WAR-003"]
+    # policy decisions OPD-01..06, decided in policy table 3.0 (22 November 2026)
+    assert "within 15 days of delivery" in clauses["POL-RET-002"]  # OPD-01
+    assert "the actual time is set by your bank or card issuer" in clauses["POL-RET-004"]  # OPD-02
+    assert "does not record a cancellation request for it" in clauses["POL-ORD-003"]  # OPD-03
+    assert "Reported within 48 hours of delivery" in clauses["POL-SHIP-004"]  # OPD-05
+    assert "take 2 to 6 working days" in clauses["POL-SHIP-003"]  # OPD-06
+    assert "quotes the regional freight fee before the order is confirmed" in clauses["POL-SHIP-001"]  # OPD-06
+
+
+@pytest.mark.skipif(not MINILM_CACHED, reason="MiniLM model not cached")
+def test_minilm_keeps_one_onnx_session_and_matches_chroma_default_vectors():
+    """SERVICE_TIMEOUT 2026-11-20: Chroma's DefaultEmbeddingFunction reloaded the ONNX model on every query (~0.6 s),
+    so policy questions hit the 1.5 s tool timeout twice. The kept, unpadded session must give the same vectors."""
+    import time
+
+    from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+
+    embedder = create_embedder("minilm", [])
+    texts = ["what if the carrier cannot reach me", "Tủ lạnh bảo hành bao lâu?", "word " * 400]
+    reference = DefaultEmbeddingFunction()(texts)
+    for ours, theirs in zip(embedder.embed(texts), reference, strict=True):
+        assert max(abs(a - float(b)) for a, b in zip(ours, theirs, strict=True)) < 1e-5
+    started = time.perf_counter()
+    for _ in range(5):
+        embedder.embed(["is washing machine installation free?"])
+    assert (time.perf_counter() - started) / 5 < 0.25

@@ -1,0 +1,32 @@
+# Local trial of the full stack on this machine (HUONG_DAN_TEST.md). Layered on docker-compose.prod.yml:
+#
+#   python scripts/make_local_env.py        # once: writes deploy/.env.local with fresh random secrets
+#   python scripts/make_local_env.py --voice-from ../VoxCareAI_Prototype/.env   # optional: the prototype's voice + AI
+#   docker compose -f docker-compose.prod.yml -f docker-compose.local.yml --env-file deploy/.env.local up -d --build
+#
+# Differences from production: its own project name and volumes (Docker Desktop shows it as "voxcare-platform"),
+# plain HTTP on http://localhost:8080 (Caddy) and http://127.0.0.1:8001 (app), the five demo staff accounts.
+# The image includes offline speech (Vosk + Piper); ./models and the local Chroma model cache are mounted read-only.
+# Without --voice-from the assistant is the rule-based "keyword" planner and no API key is used.
+
+name: voxcare-platform
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        LOCAL_SPEECH: "1"
+    image: voxcare-platform:local
+    env_file: !override
+      - deploy/.env.local
+    environment:
+    ports: !override
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - ./models:/app/models:ro
+      - ${CHROMA_ONNX_CACHE:-./models/.chroma-onnx}:/home/voxcare/.cache/chroma/onnx_models:ro
+
+  caddy:
+    ports: !override
+      - "127.0.0.1:8080:80"

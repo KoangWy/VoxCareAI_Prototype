@@ -4,8 +4,8 @@ The same rows populate PostgreSQL (``apply_seed``) and the in-memory repository,
 so both backends serve identical data. Values marked ``# †`` are fixture filler:
 chosen only so the rows are complete and the foreign keys resolve.
 
-Policy clauses are not here: they live in ``domain/data/policies.json`` (verbatim
-from D§8.2, checked by ``scripts/sync_policy_corpus.py``) and are indexed in Chroma.
+Policy clauses are not here: they live in ``domain/data/policies.json`` (built from
+``docs/policy/VOXCOM_CUSTOMER_POLICY.md`` by ``scripts/sync_policy_corpus.py``) and are indexed in Chroma.
 """
 
 from __future__ import annotations
@@ -30,7 +30,8 @@ def _utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> dat
     return datetime(year, month, day, hour, minute, tzinfo=UTC)
 
 
-CUST_001_ADDRESS = "123 Nguyen Trai, Ward 2, District 5, Ho Chi Minh City"
+CUST_001_ADDRESS = "123 Nguyễn Trãi, Phường Chợ Quán, TP. Hồ Chí Minh"
+CUST_002_ADDRESS = "45 Lê Lợi, Phường Sài Gòn, TP. Hồ Chí Minh"
 
 CUSTOMERS: list[dict[str, Any]] = [
     {
@@ -46,7 +47,7 @@ CUSTOMERS: list[dict[str, Any]] = [
         "full_name": "Phạm Thu Hà",
         "phone_number": "+84900000002",  # †
         "email": None,
-        "default_address": "45 Le Loi, Ben Nghe Ward, District 1, Ho Chi Minh City",  # †
+        "default_address": CUST_002_ADDRESS,  # †
         "created_at": _utc(2026, 2, 9, 3),  # †
     },
 ]
@@ -60,9 +61,10 @@ PRODUCTS: list[dict[str, Any]] = [
         "base_price": 11_490_000,
         "warranty_months": 24,  # †
         "specifications_json": {  # † recorded attributes
+            "model": "UA55M77HA",
             "screen_size_in": 55,
             "resolution": "4K UHD",
-            "panel_type": "Crystal UHD LED",
+            "panel_type": "Mini LED",
             "refresh_rate_hz": 60,
             "hdr": "HDR10+",
             "smart_platform": "Tizen",
@@ -73,10 +75,11 @@ PRODUCTS: list[dict[str, Any]] = [
         "product_name": "LG 55-inch 4K TV",
         "category": "TV_AV",
         "brand": "LG",
-        "base_price": 18_990_000,
+        "base_price": 23_690_000,
         "warranty_months": 24,  # †
         # † recorded attributes; refresh_rate_hz is deliberately missing ("That figure is not recorded for TV-LG-55.")
         "specifications_json": {
+            "model": "OLED55B5PSA",
             "screen_size_in": 55,
             "resolution": "4K UHD",
             "panel_type": "OLED",
@@ -89,9 +92,15 @@ PRODUCTS: list[dict[str, Any]] = [
         "product_name": "Panasonic Inverter 9 kg washer",
         "category": "WASHING_MACHINE",
         "brand": "Panasonic",
-        "base_price": 8_990_000,  # † (equals the ORD-1003 total)
+        "base_price": 7_990_000,  # † (equals the ORD-1003 total)
         "warranty_months": 24,  # †
-        "specifications_json": {"capacity_kg": 9, "inverter_motor": True, "max_spin_rpm": 1200},  # †
+        "specifications_json": {
+            "model": "NA-V90FA1LVT",
+            "capacity_kg": 9,
+            "load_type": "Front load",
+            "inverter_motor": True,
+            "max_spin_rpm": 1400,
+        },  # †
     },
 ]
 
@@ -113,7 +122,7 @@ VARIANTS: list[dict[str, Any]] = [
         "color": "Black",  # †
         "storage_capacity": None,
         "screen_size": "55 inch",
-        "price": 18_990_000,
+        "price": 23_690_000,
         "stock_quantity": 7,  # † INTERNAL ONLY
     },
     {
@@ -123,7 +132,7 @@ VARIANTS: list[dict[str, Any]] = [
         "color": "White",  # †
         "storage_capacity": "9 kg",
         "screen_size": None,
-        "price": 8_990_000,
+        "price": 7_990_000,
         "stock_quantity": 15,  # † INTERNAL ONLY
     },
 ]
@@ -152,7 +161,7 @@ ORDERS: list[dict[str, Any]] = [
         "status": "shipped",
         "payment_method": "CREDIT_CARD",
         "payment_status": "PAID",  # †
-        "total_amount": 18_990_000,
+        "total_amount": 23_690_000,
         "shipping_address": CUST_001_ADDRESS,
         "requested_delivery_time": _local(2026, 10, 16, 9),
         "requested_delivery_window_end": _local(2026, 10, 16, 12),
@@ -168,7 +177,7 @@ ORDERS: list[dict[str, Any]] = [
         "status": "delivered",
         "payment_method": "CREDIT_CARD",
         "payment_status": "PAID",  # †
-        "total_amount": 8_990_000,
+        "total_amount": 7_990_000,
         "shipping_address": CUST_001_ADDRESS,  # †
         "requested_delivery_time": None,
         "requested_delivery_window_end": None,
@@ -185,7 +194,7 @@ ORDERS: list[dict[str, Any]] = [
         "payment_method": "COD",  # †
         "payment_status": "UNPAID",  # †
         "total_amount": 11_490_000,  # †
-        "shipping_address": "45 Le Loi, Ben Nghe Ward, District 1, Ho Chi Minh City",  # †
+        "shipping_address": CUST_002_ADDRESS,  # †
         "requested_delivery_time": None,
         "requested_delivery_window_end": None,
         "estimated_delivery_date": None,
@@ -211,8 +220,8 @@ def _item(item_id: str, order_code: str, variant_id: str, name: str, sku: str, p
 
 ORDER_ITEMS: list[dict[str, Any]] = [
     _item("ITEM-1001-1", "ORD-1001", "VAR-SAM-55-BLK", "Samsung 55-inch 4K TV", "TV-SAM-55", 11_490_000),  # †
-    _item("ITEM-1002-1", "ORD-1002", "VAR-LG-55-BLK", "LG 55-inch 4K TV", "TV-LG-55", 18_990_000),
-    _item("ITEM-1003-1", "ORD-1003", "VAR-PAN-09-WHT", "Panasonic Inverter 9 kg washer", "WM-PAN-09", 8_990_000),
+    _item("ITEM-1002-1", "ORD-1002", "VAR-LG-55-BLK", "LG 55-inch 4K TV", "TV-LG-55", 23_690_000),
+    _item("ITEM-1003-1", "ORD-1003", "VAR-PAN-09-WHT", "Panasonic Inverter 9 kg washer", "WM-PAN-09", 7_990_000),
     _item("ITEM-2002-1", "ORD-2002", "VAR-SAM-55-BLK", "Samsung 55-inch 4K TV", "TV-SAM-55", 11_490_000),  # †
 ]
 
@@ -321,19 +330,19 @@ PROMOTIONS: list[dict[str, Any]] = [
     {
         "promotion_id": "PROMO-2026-AUTUMN",  # †
         "voucher_code": "VOXCOM_500K",
-        "campaign_name": "Autumn 2026",
+        "campaign_name": "Thu đông 2026",
         "category": "TV_AV",
         "min_order_value": 10_000_000,
         "discount_cap": 500_000,
         "valid_from": date(2026, 10, 1),
-        "valid_to": date(2026, 10, 31),
+        "valid_to": date(2027, 3, 31),
         "is_fictional": True,
     },
     {
         # Retired (D§9.1): the row exists so a lookup finds it; domain/rules.py treats the code as not valid.
         "promotion_id": "PROMO-2026-TET",  # †
         "voucher_code": "VOXCOM_TET_500K",
-        "campaign_name": "Tet 2026",  # †
+        "campaign_name": "Tết 2026",  # †
         "category": "TV_AV",
         "min_order_value": 10_000_000,
         "discount_cap": 500_000,

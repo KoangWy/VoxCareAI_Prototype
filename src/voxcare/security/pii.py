@@ -32,6 +32,8 @@ _VN_ADDRESS = re.compile(
     r"(?:Ward|Phường|Phuong|P\.)\s*[\wÀ-ỹ ]{1,20}"
     r"(?:,\s*(?:District|Quận|Quan|Q\.)\s*[\wÀ-ỹ ]{1,20})?"
     r"(?:,\s*(?:Ho Chi Minh City|HCMC|Hà Nội|Ha Noi|Hanoi|Da Nang|Đà Nẵng|"
+    # "TP. Hồ Chí Minh": the generic city below stopped at "TP." and left the city name (scenario VH1, 2026-11-22)
+    r"(?:TP|Tp|tp)\.?\s*[A-ZÀ-Ỹ][\wÀ-ỹ]+(?:\s[A-ZÀ-Ỹ][\wÀ-ỹ]+){0,3}|"
     r"[A-ZÀ-Ỹ][\wÀ-ỹ]+(?:\s[A-ZÀ-Ỹ][\wÀ-ỹ]+){0,3}))?",
 )
 _MASK_NAME = "[REDACTED_NAME]"

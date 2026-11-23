@@ -29,6 +29,7 @@ Repository = "https://github.com/KoangWy/VoxCareAI_Prototype"
 [dependency-groups]
 demo = [
     "piper-tts>=1.8",
+    "sea-g2p>=0.10,<0.11",
     "vosk==0.3.44",
 ]
 # Embedded PostgreSQL for machines without Docker or a native install (wheels for CPython 3.9-3.12).
@@ -55,6 +56,7 @@ select = ["E", "F", "I", "UP", "B", "S", "RUF"]
 extend-immutable-calls = ["fastapi.Depends"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101", "S105"]
+"tests/**/*.py" = ["S101", "S105", "S106"]
 "scripts/*.py" = ["S101"]
+"src/voxcare/storage/seed_ops.py" = ["E501"]  # tabular demo fixture rows
 "scripts/live_mercury_check.py" = ["E402"]

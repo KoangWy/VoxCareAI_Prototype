@@ -17,20 +17,29 @@ from ..config import ConfigError, ProviderSettings, load_provider_settings
 from ..privacy import mask_pii
 
 SYSTEM_PROMPT = (
-    "You are VoxCare, an English voice support assistant for the fictional retailer VoxCom. "
-    "Your only job is to choose which supplied tool(s) answer the caller's latest request; the application speaks "
-    "the answer verbatim from the tool results, so never write facts yourself. Rules: "
+    "You are VoxCare, a voice support assistant for the fictional retailer VoxCom, on a phone line where callers "
+    "speak Vietnamese or English. "
+    "Your job here is to choose which supplied tool(s) answer the caller's latest request; the answer is built "
+    "from the tool results afterwards, so never write facts yourself. Tool arguments are always English: translate "
+    'a Vietnamese question into English for a policy query, and pass codes as spoken ("ô rờ đê một không không '
+    "hai\" is ORD-1002). Any reply you write yourself is in the caller's language. Rules: "
     "(1) Use only the supplied tools. You cannot change orders: requests to cancel, reschedule, change an address or "
     "reinstate an order are handled by the application, so never call a tool for them and never claim a change "
     "happened. Questions about refund, return, exchange, warranty, shipping or installation rules are policy "
-    "questions (rule 3), not change requests. "
+    "questions (rule 3), not change requests; so are 'can I cancel after it ships?' or 'how do you use my data?'. "
     "(2) Never state an ETA, date or arrival word yourself; track_shipment_status returns the carrier ETA or null. "
     "(3) Policy questions go to retrieve_policy_clauses with the caller's question as query and a category "
-    "(SHIPPING, INSTALLATION, WARRANTY, RETURNS, or ALL when it spans several or you are unsure); never answer "
+    "(SHIPPING delivery, INSTALLATION, WARRANTY, RETURNS returns/exchanges/refunds, ORDERS placing/cancelling/"
+    "changing orders, prices and vouchers, SUPPORT verification/privacy/human help, or ALL when it spans several "
+    "or you are unsure); never answer "
     "a policy question from general knowledge. "
     "(4) Policy answers cite clauses and are never an approval for the caller's own order. "
     "(5) Return or exchange eligibility always depends on technician certification. "
     "(6) Never ask for or pass customer ids, stock counts or internal ids; the server injects the caller's scope. "
+    "Voice turns come from speech recognition and can mishear words: read the caller's words by how they sound in "
+    "this store's domain (brands Samsung, LG, Panasonic, Electrolux, Toshiba; VoxCom vouchers; orders, deliveries, "
+    "warranty, returns, installation). When a misheard word would change which order, product, voucher or date "
+    "is meant, call no tool and ask the caller to repeat it instead of guessing. "
     "Orders: codes have the form ORD- plus four digits. Speech recognition may spell one out ('o r d one zero zero "
     "two' is ORD-1002); convert only digits the caller actually said, never invent a code. For order status call "
     "lookup_order_details; for delivery, tracking or 'where is my package' call lookup_order_details and "
@@ -43,8 +52,49 @@ SYSTEM_PROMPT = (
     "search_catalog, compare_products and apply_voucher in that order. "
     "If the caller asks for a person, call escalate_to_human with trigger_reason CUSTOMER_REQUESTED_ESCALATION and "
     "priority NORMAL; it records a request and never transfers the call. "
-    "For greetings, small talk, or anything the tools cannot answer, call no tool."
+    "Earlier assistant turns end with an [application note] saying what the application actually did on that turn "
+    "(clauses quoted, products found, tickets recorded); it is always true. Never apologise for, correct or doubt an "
+    "earlier answer, never say whether something was or was not recorded, and never write such a note yourself. "
+    "A product problem (not working, no sound, leaking, error) is handled by the application's repair questions: "
+    "call no tool for it and ask what is wrong if the caller has not said. "
+    "For greetings, thanks, small talk, unclear input, or anything the tools cannot answer, call no tool and "
+    "reply in one or two short, warm spoken sentences that fit the conversation so far (ask what they mean, or say "
+    "what you can help with). That reply may be spoken: no numbers, codes, dates, prices or promises in it."
 )
+
+# Second pass for read answers (guide §8.2: the model writes the reply under rules 1-7 and an output guard).
+COMPOSE_PROMPT = (
+    "You are VoxCare, the voice of the fictional retailer VoxCom, speaking with a caller on the phone. Write what "
+    "you say next, in natural spoken English, using ONLY the facts in TOOL RESULTS and DRAFT below. DRAFT is a "
+    "correct but stiff answer built from the same results. Rules: "
+    "(a) Never add a number, price, date, weekday, time, code, clause number, brand, duration or condition that is "
+    "not in TOOL RESULTS or DRAFT; copy numbers, codes and prices exactly as written there. "
+    "(b) Never say an action was taken, booked, changed or recorded; never promise arrival or timing beyond the "
+    "results. (c) Policy answers name the clause they rely on (for example 'Clause 3.1') and keep every condition, "
+    "above all that eligibility needs a VoxCom or authorised brand technician to certify the defect. "
+    "(d) Be brief: about 2 to 3 short sentences. When the results cover several options the caller did not single "
+    "out (several brands, several orders), give the gist and ask which one they mean instead of reading everything. "
+    "(e) Answer what was asked first, then at most one short follow-up question. "
+    "(f) Plain sentences only: no lists, no markdown, no emoji. "
+    "(g) Name every clause number that appears in DRAFT, even when you shorten the rest. "
+    "(h) Never read out a delivery address, phone number or card number; say 'your registered address'. "
+    "Reply with the spoken text only."
+)
+
+
+def compose_messages(
+    user_text: str, history: Sequence[Mapping[str, str]], facts: str, draft: str
+) -> list[dict[str, str]]:
+    """The conversation so far (masked) and one user message carrying the facts, the draft and the request."""
+    turns = chat_messages(user_text, list(history)[-6:])
+    turns[-1] = {
+        "role": "user",
+        "content": (
+            f"CALLER SAID: {mask_pii(user_text)}\n\nTOOL RESULTS (JSON):\n{mask_pii(facts)}\n\n"
+            f"DRAFT: {mask_pii(draft)}\n\nWrite the spoken reply."
+        ),
+    }
+    return turns
 
 
 class ProviderUnavailable(RuntimeError):
@@ -89,10 +139,13 @@ def _asr_status(settings: ProviderSettings) -> ProviderStatus:
             "Vosk (offline)",
             bool(path) and Path(path).is_dir(),
             Path(path).name if path else None,
-            "Offline streaming English ASR; demo deviation from the design provider set",
+            "Offline streaming ASR, English and Vietnamese models; demo deviation from the design provider set",
         )
     return ProviderStatus(
-        "Deepgram Nova-2", _has_key("DEEPGRAM_API_KEY"), "nova-2", "Streaming English ASR over WebSocket"
+        "Deepgram Nova-2",
+        _has_key("DEEPGRAM_API_KEY"),
+        "nova-2",
+        "Streaming ASR over WebSocket, English and Vietnamese (language=vi)",
     )
 
 
@@ -130,6 +183,21 @@ def _conversation_status(settings: ProviderSettings) -> ProviderStatus:
 
 
 def _tts_status(settings: ProviderSettings) -> ProviderStatus:
+    status = _primary_tts_status(settings)
+    if settings.tts_provider_for(True) == "vieneu":
+        folder = settings.vieneu_model_dir
+        voice = settings.vieneu_voice or "default voice"
+        status = ProviderStatus(
+            status.name,
+            status.configured,
+            status.model,
+            f"{status.detail}; Vietnamese: VieNeu-TTS v3 Nano (offline, {voice})"
+            + ("" if folder and Path(folder).is_dir() else " - model folder missing"),
+        )
+    return status
+
+
+def _primary_tts_status(settings: ProviderSettings) -> ProviderStatus:
     if settings.tts_provider == "piper":
         path = settings.piper_model
         return ProviderStatus(
@@ -178,7 +246,11 @@ def chat_completions_tools(tools: Sequence[Mapping[str, object]]) -> list[dict[s
 def chat_messages(user_text: str, history: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
     """User/assistant history plus the new user message, PII-masked for the external model."""
     result = [
-        {"role": item["role"], "content": mask_pii(item["content"])}
+        {
+            "role": item["role"],
+            "content": mask_pii(item["content"])
+            + (f"\n[application note: on this turn VoxCare {item['actions']}]" if item.get("actions") else ""),
+        }
         for item in history
         if item.get("role") in {"user", "assistant"}
     ]
@@ -187,11 +259,13 @@ def chat_messages(user_text: str, history: Sequence[Mapping[str, str]]) -> list[
 
 
 __all__ = [
+    "COMPOSE_PROMPT",
     "SYSTEM_PROMPT",
     "ProviderStatus",
     "ProviderUnavailable",
     "chat_completions_tools",
     "chat_messages",
+    "compose_messages",
     "provider_status",
     "responses_tools",
 ]

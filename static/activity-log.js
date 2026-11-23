@@ -8,6 +8,7 @@ const STEP_LABELS = Object.freeze({
   input: 'Input',
   route: 'Handled by',
   note: 'Model note',
+  wording: 'Wording',
   tool: 'Tool call',
   write: 'Change',
   audit: 'Audit',

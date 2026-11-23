@@ -16,15 +16,62 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
 from ..config import ConfigError, config_error_code, load_provider_settings, load_turn_settings, turn_mode_from_env
+from ..locales import EN, VI, caller_number_locale, default_locale, detect_text_locale, fixed_call_locale
 from ..observability.otel import RECENT_SPANS
 from ..providers import provider_status
+from ..providers.base import ProviderUnavailable
+from ..providers.factories import tts_from_env
 from ..security.tokens import HEADER_NAME, InvalidToken, SessionClaims, bearer_token
 from ..session.activity import to_markdown
 from .bootstrap import STATIC_DIR, boundary
 from .schemas import HandoffRequest, SessionCreateRequest, TextTurnRequest
+
+_REPLY_TTS: dict[str, Any] = {}
+
+
+def _reply_key(locale: str) -> str:
+    return "tts" if locale == EN else f"tts:{locale}"
+
+
+def reply_synthesizer(locale: str = EN) -> Any:
+    """The speech synthesizer that reads typed turns aloud in ``locale`` (the voice socket keeps its own per call).
+
+    One voice per language: a Vietnamese reply read by the English voice comes out as spelled-out letters.
+    """
+    key = _reply_key(locale)
+    if key not in _REPLY_TTS:
+        _REPLY_TTS[key] = tts_from_env(locale)  # raises ProviderUnavailable; not cached, so a fixed .env is picked up
+    return _REPLY_TTS[key]
+
+
+def warm_reply_synthesizer() -> None:
+    """Load the read-aloud voices in the background once, so the first reply does not wait for a model load."""
+    if _REPLY_TTS.get("warming"):
+        return
+    tasks = []
+    for locale in (EN, VI):
+        try:
+            synthesizer = reply_synthesizer(locale)
+        except ProviderUnavailable:
+            continue
+        warm = getattr(synthesizer, "warm", None)
+        if warm is not None:
+            tasks.append(warm())
+    if tasks:
+        _REPLY_TTS["warming"] = asyncio.get_running_loop().create_task(_gather_quietly(tasks))
+
+
+async def _gather_quietly(tasks: list[Any]) -> None:
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def reply_locale(text: str, session_locale: str | None) -> str:
+    """The language a reply is read aloud in: the language it is written in (the call language on a tie)."""
+    return detect_text_locale(text, default=session_locale or default_locale())
+
 
 # Judged turn modes and the provider key each one requires.
 JUDGED_TURN_MODES = {"jev": "TYPESAFE_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
@@ -111,6 +158,12 @@ async def _wss_handshake(request: Request) -> dict[str, Any]:
 
     scheme = "wss" if request.url.scheme == "https" else "ws"
     host = request.headers.get("host") or f"{request.url.hostname}:{request.url.port}"
+    listening = request.scope.get("server")
+    if scheme == "ws" and listening and listening[1]:
+        # The socket this request arrived on. The Host header names the caller's side of a published
+        # container port or a proxy, which need not be reachable from inside this process.
+        address = f"[{listening[0]}]" if ":" in listening[0] else listening[0]
+        host = f"{address}:{listening[1]}"
     token = boundary.runtime.tokens.issue("SES-HEALTH-PROBE", None, now=datetime.now(UTC), probe=True)
     started = time.perf_counter()
     try:
@@ -131,7 +184,9 @@ def register(app: FastAPI) -> None:
     async def config():  # type: ignore[no-untyped-def]
         providers = provider_payload()
         return {
-            "locale": "en-US",
+            # "auto": the caller's first words pick vi-VN or en-US for the whole call (docs/LANGUAGES.md)
+            "locale": fixed_call_locale() or "auto",
+            "default_locale": default_locale(),
             "session_customer": "CUST-001 (simulated verification, OPD-04)",
             "turn_mode": turn_mode_from_env(),
             "barge_in": barge_in_mode(),
@@ -139,7 +194,8 @@ def register(app: FastAPI) -> None:
             "data": boundary.runtime.describe(),
             "voice_ready": all(providers[name]["configured"] for name in ("asr", "conversation", "tts")),
             "limitations": [
-                "English only; simulated caller verification and fictional VoxCom data.",
+                "Vietnamese or English, chosen from the caller's first words; simulated caller verification and "
+                "fictional VoxCom data.",
                 "Writes are previewed and recorded for VoxCom, never executed (Phase 1).",
                 "Latency and accuracy targets are not measured by this demo.",
             ],
@@ -156,7 +212,7 @@ def register(app: FastAPI) -> None:
             content={"status": "ok" if healthy else "degraded", "components": components},
         )
 
-    async def _create(request: SessionCreateRequest | None) -> dict[str, Any]:
+    async def _create(request: SessionCreateRequest | None, http: Request | None = None) -> dict[str, Any]:
         # Invalid configuration fails loudly here with the variable name, never mid-turn.
         try:
             load_turn_settings()
@@ -167,21 +223,31 @@ def register(app: FastAPI) -> None:
         except ConfigError as exc:
             raise HTTPException(status_code=500, detail=config_error_code(exc, "PROVIDER_CONFIG_INVALID")) from None
         options = request or SessionCreateRequest()
+        # A customer signed in to the VoxCom shop calls as themself; anyone else is the demo caller.
+        customer_id = None
+        ops = getattr(boundary.runtime, "ops", None)
+        if http is not None and ops is not None:
+            customer = await ops.auth.customer_from_token(http.cookies.get("vox_customer"))
+            customer_id = customer["customer_id"] if customer else None
         try:
             session = await boundary.create_session(
-                verified=options.verified, fixture_session_id=options.fixture_session_id
+                verified=options.verified,
+                fixture_session_id=options.fixture_session_id,
+                customer_id=customer_id,
+                locale_hint=options.locale_hint or caller_number_locale(options.caller_number),
             )
         except ValueError:
             raise HTTPException(status_code=422, detail="UNKNOWN_FIXTURE_SESSION") from None
         return session_payload(session, token=boundary.issue_token(session))
 
     @app.post("/session")
-    async def create_session_alias(request: SessionCreateRequest | None = None):  # type: ignore[no-untyped-def]
-        return await _create(request)
+    async def create_session_alias(http: Request, request: SessionCreateRequest | None = None):  # type: ignore[no-untyped-def]
+        return await _create(request, http)
 
     @app.post("/api/sessions")
-    async def create_session(request: SessionCreateRequest | None = None):  # type: ignore[no-untyped-def]
-        return await _create(request)
+    async def create_session(http: Request, request: SessionCreateRequest | None = None):  # type: ignore[no-untyped-def]
+        warm_reply_synthesizer()
+        return await _create(request, http)
 
     @app.get("/api/sessions/{session_id}")
     async def get_session(session_id: str, _: SessionClaims = Depends(session_claims)):  # type: ignore[no-untyped-def]
@@ -276,6 +342,41 @@ def register(app: FastAPI) -> None:
                 payload["session_token"] = boundary.issue_token(session)
         return payload
 
+    @app.post("/api/sessions/{session_id}/turns/{turn_id}/speech")
+    async def turn_speech(  # type: ignore[no-untyped-def]
+        session_id: str, turn_id: str, _: SessionClaims = Depends(session_claims)
+    ):
+        """The reply of a typed turn as 16 kHz mono PCM16, streamed sentence by sentence (read-aloud option).
+
+        Only the reply the assistant actually gave on that turn can be read; no free text is accepted.
+        """
+        text = await boundary.spoken_reply(session_id, turn_id)
+        if not text:
+            raise HTTPException(status_code=404, detail="TURN_NOT_FOUND")
+        locale = reply_locale(text, await boundary.get_locale(session_id))
+        try:
+            synthesizer = reply_synthesizer(locale)
+        except ProviderUnavailable as exc:
+            raise HTTPException(status_code=503, detail=exc.code) from None
+        stream = synthesizer.stream(text)
+        try:
+            first = await anext(stream)  # fail as an HTTP error, not as a cut stream, when synthesis cannot start
+        except StopAsyncIteration:
+            raise HTTPException(status_code=404, detail="TURN_NOT_FOUND") from None
+        except Exception as exc:  # reported to the browser as a code only
+            raise HTTPException(status_code=503, detail=f"TTS_FAILED:{type(exc).__name__}") from None
+
+        async def body():  # type: ignore[no-untyped-def]
+            yield first
+            async for chunk in stream:
+                yield chunk
+
+        return StreamingResponse(
+            body(),
+            media_type="audio/L16; rate=16000; channels=1",
+            headers={"Cache-Control": "no-store", "X-Sample-Rate": "16000", "Content-Language": locale},
+        )
+
     @app.post("/api/sessions/{session_id}/reset")
     async def reset_session(session_id: str, _: SessionClaims = Depends(session_claims)):  # type: ignore[no-untyped-def]
         session = await boundary.reset_session(session_id)
@@ -283,9 +384,11 @@ def register(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
         return session_payload(session, token=boundary.issue_token(session))
 
+    from ..telephony import routes as telephony
     from ..voice import connection
 
     connection.register(app)
+    telephony.register(app)
 
 
 __all__ = [

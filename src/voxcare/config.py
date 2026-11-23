@@ -26,8 +26,11 @@ from .turns.controller import TurnConfig
 
 VALID_TURN_MODES = ("baseline", "jev", "openrouter")
 VALID_BARGE_IN_MODES = ("off", "semantic")
+VALID_TURN_FALLBACKS = ("baseline", "off")
 VALID_ASR_PROVIDERS = ("deepgram", "vosk")
 VALID_TTS_PROVIDERS = ("elevenlabs", "piper")
+# Vietnamese replies may use their own provider; VieNeu-TTS v3 Nano is a Vietnamese-only offline voice.
+VALID_TTS_PROVIDERS_VI = ("elevenlabs", "piper", "vieneu")
 VALID_OPENAI_TRANSPORTS = ("responses", "chat")
 VALID_CONVERSATION_PROVIDERS = ("openai", "anthropic", "keyword")
 
@@ -87,6 +90,32 @@ def _parse_unit_float(raw: str | None, *, field: str, default: float) -> float:
     return value
 
 
+def _parse_optional_int(raw: str | None, *, field: str, minimum: int = 0) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    text = raw.strip()
+    try:
+        value = int(text)
+    except ValueError:
+        raise ConfigError(f"{field} must be an integer, got {text!r}") from None
+    if value < minimum:
+        raise ConfigError(f"{field} must be at least {minimum}, got {value}")
+    return value
+
+
+def _parse_optional_positive_float(raw: str | None, *, field: str) -> float | None:
+    if raw is None or not raw.strip():
+        return None
+    text = raw.strip()
+    try:
+        value = float(text)
+    except ValueError:
+        raise ConfigError(f"{field} must be a number, got {text!r}") from None
+    if not value > 0.0:
+        raise ConfigError(f"{field} must be positive, got {value}")
+    return value
+
+
 def _parse_choice(raw: str | None, *, field: str, default: str, valid: tuple[str, ...]) -> str:
     if raw is None or not raw.strip():
         return default
@@ -109,6 +138,7 @@ class TurnSettings:
     mode: str
     config: TurnConfig
     barge_in: str
+    fallback: str = "baseline"  # what answers when a remote judge cannot (turns.fallback)
 
 
 @dataclass(frozen=True)
@@ -129,7 +159,26 @@ class ProviderSettings:
     elevenlabs_model: str = "eleven_flash_v2_5"
     vosk_model: str | None = None
     piper_model: str | None = None
+    # Multi-speaker Piper voices: which speaker to use and its pace (Piper length_scale; below 1 speaks faster).
+    piper_speaker: int | None = None
+    piper_length_scale: float | None = None
     jev_model: str | None = None
+    # Vietnamese speech (docs/LANGUAGES.md); with both languages configured the first utterance picks one.
+    vosk_model_vi: str | None = None
+    piper_model_vi: str | None = None
+    piper_speaker_vi: int | None = None
+    piper_length_scale_vi: float | None = None
+    deepgram_model_vi: str = "nova-2"
+    elevenlabs_voice_vi: str | None = None
+    # VOXCARE_TTS_PROVIDER_VI: blank keeps VOXCARE_TTS_PROVIDER for Vietnamese too.
+    tts_provider_vi: str | None = None
+    vieneu_model_dir: str | None = None
+    vieneu_voice: str | None = None  # a preset name from the model folder's voices_v3_nano.json
+    vieneu_steps: int = 16  # flow-matching steps: fewer is faster, 16 is the model's own default
+    vieneu_speed: float | None = None  # above 1 speaks faster
+
+    def tts_provider_for(self, locale_is_vi: bool) -> str:
+        return (self.tts_provider_vi or self.tts_provider) if locale_is_vi else self.tts_provider
 
     def judge_model(self, mode: str) -> str:
         """The decision model for a judged turn mode (explicit override or the per-mode default)."""
@@ -173,7 +222,13 @@ def load_turn_settings(env: Mapping[str, str] | None = None) -> TurnSettings:
     barge_in = _parse_choice(
         source.get("VOXCARE_BARGE_IN"), field="VOXCARE_BARGE_IN", default="off", valid=VALID_BARGE_IN_MODES
     )
-    return TurnSettings(mode=mode, config=config, barge_in=barge_in)
+    fallback = _parse_choice(
+        source.get("VOXCARE_TURN_FALLBACK"),
+        field="VOXCARE_TURN_FALLBACK",
+        default="baseline",
+        valid=VALID_TURN_FALLBACKS,
+    )
+    return TurnSettings(mode=mode, config=config, barge_in=barge_in, fallback=fallback)
 
 
 def load_provider_settings(env: Mapping[str, str] | None = None) -> ProviderSettings:
@@ -214,7 +269,30 @@ def load_provider_settings(env: Mapping[str, str] | None = None) -> ProviderSett
         or defaults.elevenlabs_model,
         vosk_model=_parse_text(get("VOXCARE_VOSK_MODEL")),
         piper_model=_parse_text(get("VOXCARE_PIPER_MODEL")),
+        piper_speaker=_parse_optional_int(get("VOXCARE_PIPER_SPEAKER"), field="VOXCARE_PIPER_SPEAKER"),
+        piper_length_scale=_parse_optional_positive_float(
+            get("VOXCARE_PIPER_LENGTH_SCALE"), field="VOXCARE_PIPER_LENGTH_SCALE"
+        ),
         jev_model=_parse_text(get("VOXCARE_JEV_MODEL")),
+        vosk_model_vi=_parse_text(get("VOXCARE_VOSK_MODEL_VI")),
+        piper_model_vi=_parse_text(get("VOXCARE_PIPER_MODEL_VI")),
+        piper_speaker_vi=_parse_optional_int(get("VOXCARE_PIPER_SPEAKER_VI"), field="VOXCARE_PIPER_SPEAKER_VI"),
+        piper_length_scale_vi=_parse_optional_positive_float(
+            get("VOXCARE_PIPER_LENGTH_SCALE_VI"), field="VOXCARE_PIPER_LENGTH_SCALE_VI"
+        ),
+        deepgram_model_vi=_parse_text(get("VOXCARE_DEEPGRAM_MODEL_VI"), defaults.deepgram_model_vi)
+        or defaults.deepgram_model_vi,
+        elevenlabs_voice_vi=_parse_text(get("ELEVENLABS_VOICE_ID_VI")),
+        tts_provider_vi=_parse_choice(
+            get("VOXCARE_TTS_PROVIDER_VI"), field="VOXCARE_TTS_PROVIDER_VI", default="", valid=VALID_TTS_PROVIDERS_VI
+        )
+        or None,
+        vieneu_model_dir=_parse_text(get("VOXCARE_VIENEU_MODEL_DIR")),
+        vieneu_voice=_parse_text(get("VOXCARE_VIENEU_VOICE")),
+        vieneu_steps=_parse_positive_int(
+            get("VOXCARE_VIENEU_STEPS"), field="VOXCARE_VIENEU_STEPS", default=defaults.vieneu_steps
+        ),
+        vieneu_speed=_parse_optional_positive_float(get("VOXCARE_VIENEU_SPEED"), field="VOXCARE_VIENEU_SPEED"),
     )
 
 
@@ -222,6 +300,7 @@ VALID_DATA_BACKENDS = ("postgres", "memory")
 VALID_POLICY_EMBEDDINGS = ("minilm", "hashing")
 VALID_CLOCKS = ("demo", "system")
 VALID_WRITE_MODES = ("record_only", "fake_oms")
+VALID_REPLY_STYLES = ("natural", "template")
 
 
 def _parse_flag(raw: str | None, *, field: str, default: bool) -> bool:
@@ -256,6 +335,7 @@ class DataSettings:
     fr_auth_02: bool
     fr_sec_01: bool
     write_mode: str
+    reply_style: str = "natural"
 
 
 def load_data_settings(env: Mapping[str, str] | None = None) -> DataSettings:
@@ -301,6 +381,9 @@ def load_data_settings(env: Mapping[str, str] | None = None) -> DataSettings:
         write_mode=_parse_choice(
             get("VOXCARE_WRITE_MODE"), field="VOXCARE_WRITE_MODE", default="record_only", valid=VALID_WRITE_MODES
         ),
+        reply_style=_parse_choice(
+            get("VOXCARE_REPLY_STYLE"), field="VOXCARE_REPLY_STYLE", default="natural", valid=VALID_REPLY_STYLES
+        ),
     )
 
 
@@ -320,6 +403,8 @@ __all__ = [
     "VALID_CONVERSATION_PROVIDERS",
     "VALID_DATA_BACKENDS",
     "VALID_POLICY_EMBEDDINGS",
+    "VALID_TTS_PROVIDERS_VI",
+    "VALID_TURN_FALLBACKS",
     "VALID_TURN_MODES",
     "ConfigError",
     "DataSettings",

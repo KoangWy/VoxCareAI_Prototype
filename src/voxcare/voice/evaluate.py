@@ -132,6 +132,9 @@ async def evaluate_current_turn(boundary, send_json, send_binary, session_id: st
         assistant_current_speech=state.assistant_speech_text if state.barge_in_held else None,
     )
     decision = await controller.evaluate(turn)
+    notice = controller.take_judge_notice() if hasattr(controller, "take_judge_notice") else None
+    if notice:
+        await boundary.note_turn_judge_fallback(session_id, notice, turn_id=turn_id)
     if not await is_current(boundary, session_id, state, generation, version):
         await boundary.record_observation(
             session_id,
@@ -145,6 +148,7 @@ async def evaluate_current_turn(boundary, send_json, send_binary, session_id: st
         # Freeze the utterance before any further await: late ASR text must
         # neither change it nor cancel this task before the turn is dispatched.
         state.turn_completed = True
+        state.unanswered_text = turn.transcript
         cancel_pending_evaluation(state)
     await send_turn_control(boundary, send_json, session_id, state, decision, version=version, generation=generation)
 
@@ -176,6 +180,14 @@ async def evaluate_current_turn(boundary, send_json, send_binary, session_id: st
             need = confirm_quiet_ms_for(decision.scores.get("turn_complete", 0.0), controller.config)
             wait = max(REJUDGE_DEBOUNCE_MS, need - silence)
         request_evaluation(state, evaluate_again, delay_ms=wait, text_changed=False)
+    elif decision.state == "DEGRADED" and state.vad_quiet and state.transcript.strip() and silence is not None:
+        # A degraded episode still finishes on the quiet cap (controller
+        # ``quiet_cap_commit_after_degrade``): ask once more when the mic has
+        # been quiet that long, so the caller need not press Finish.
+        cap = controller.config.silence_cap_ms
+        if silence < cap:
+            wait = max(REJUDGE_DEBOUNCE_MS, cap - silence)
+            request_evaluation(state, evaluate_again, delay_ms=wait, text_changed=False)
 
 
 async def _discard_backchannel(boundary, session_id: str, state: VoiceState, decision) -> None:  # type: ignore[no-untyped-def]

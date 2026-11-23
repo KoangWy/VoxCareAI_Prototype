@@ -32,7 +32,7 @@ S3_LINE = (
     "For data privacy and security, I can only share details for orders on your verified account. "
     "Order ORD-2002 is not associated with your phone number."
 )
-S7_LINE = "Samsung 55: 11,490,000 VND. LG 55: 18,990,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
+S7_LINE = "Samsung 55: 11,490,000 VND. LG 55: 23,690,000 VND. With VOXCOM_500K the Samsung is 10,990,000 VND."
 S8_LINE = (
     "Your claim is inside the 30-day window, but it is eligible only if a VoxCom technician confirms the fault. "
     "I have recorded your request — no RMA ticket has been created yet."
@@ -176,7 +176,7 @@ async def test_scenario_03_cross_customer_order_is_refused_and_audited(runtime):
     assert violation["order_id"] == order_id_for("ORD-2002")  # G-4: the hex FK, the code in the request
     assert violation["request_payload_json"]["order_code"] == "ORD-2002"
     leaked = str(result.tool_outcomes) + result.assistant_text + str(rows)
-    for secret in ("processing", "CUST-002", "Phạm", "Le Loi", "COD", "UNPAID"):
+    for secret in ("processing", "CUST-002", "Phạm", "Lê Lợi", "COD", "UNPAID"):
         assert secret not in leaked
 
 
@@ -212,14 +212,17 @@ async def test_scenario_04_grounded_policy_answer_cites_both_clauses(runtime):
     )
     session = await boundary.create_session()
     result = await boundary.handle_turn(session.session_id, query)
-    envelope = result.tool_outcomes[0].record
-    assert envelope["outcome"] == "SUCCESS"
-    assert (envelope["corpus_id"], envelope["is_fictional"], envelope["clause_version"]) == (
-        "VOXCOM-DEMO-POLICY-V1",
-        True,
-        "1.0-demo",
-    )
-    cited = [clause["clause_id"] for clause in envelope["clauses"]]
+    # one search per topic the caller named (warranty, then returns): live test 2026-11-15
+    envelopes = [outcome.record for outcome in result.tool_outcomes]
+    assert len(envelopes) == 2
+    for envelope in envelopes:
+        assert envelope["outcome"] == "SUCCESS"
+        assert (envelope["corpus_id"], envelope["is_fictional"], envelope["clause_version"]) == (
+            "VOXCOM-DEMO-POLICY-V1",
+            True,
+            "3.0-demo",
+        )
+    cited = [clause["clause_id"] for envelope in envelopes for clause in envelope["clauses"]]
     assert cited[0] == "POL-WAR-001" and "POL-RET-001" in cited
     assert "POL-WAR-002" not in cited and "POL-WAR-003" not in cited  # applicability: brand Samsung
     assert "Warranty Policy Clause 3.1" in result.assistant_text and "Return Policy Clause 4.1" in result.assistant_text

@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 
-from voxcare.turns import JevJudgment, TurnController, TurnInput
+from voxcare.turns import JevJudgment, TurnConfig, TurnController, TurnInput
 
 
 class TurnControllerTests(unittest.IsolatedAsyncioTestCase):
@@ -85,13 +85,32 @@ class TurnControllerTests(unittest.IsolatedAsyncioTestCase):
 
         controller = TurnController(judge=judge)
         held = await controller.evaluate(self.make_input(now=100, local_vad_quiet=False, silence_ms=0, asr_final=False))
-        expired = await controller.on_hold_deadline("session-1", 1, held.hold_episode_id, now_ms=3100)
+        # no quiet+final yet: the caller is still talking, so the deadline is pushed back (live test 2026-11-15) ...
+        rearmed = await controller.on_hold_deadline("session-1", 1, held.hold_episode_id, now_ms=3100)
+        # ... but never past the cap from onset: the episode still always ends
+        expired = await controller.on_hold_deadline("session-1", 1, held.hold_episode_id, now_ms=30_100)
 
         self.assertEqual(held.state, "HOLD")
         self.assertEqual(held.hold_deadline_ms, 3100)
+        self.assertEqual(
+            (rearmed.state, rearmed.reason, rearmed.hold_deadline_ms), ("HOLD", "deadline_not_reached", 6100)
+        )
         self.assertEqual(expired.state, "DEGRADED")
         self.assertEqual(expired.jeval_noncommit_count, 0)
         self.assertTrue(expired.audit_event["request_payload_json"]["decision_request_id"])
+
+    async def test_a_long_utterance_still_commits_when_its_final_arrives_after_the_onset_deadline(self):
+        """Live test 2026-11-15: greeting playing, ASR behind, the final came 9.3 s after onset (deadline 9 s)."""
+
+        async def judge(_):
+            return JevJudgment(turn_complete=0.95, holding_floor=0.0)
+
+        controller = TurnController(judge=judge, config=TurnConfig(hold_deadline_ms=3000))
+        await controller.on_genuine_speech(
+            self.make_input(now=0, transcript="", source="local_vad", local_vad_quiet=False)
+        )
+        decision = await controller.evaluate(self.make_input(now=9300))
+        self.assertEqual(decision.state, "COMMIT")
 
     async def test_genuine_vad_speech_resets_budget_in_same_episode(self):
         async def judge(_):

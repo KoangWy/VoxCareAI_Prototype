@@ -161,12 +161,10 @@ class WriteService:
             spoken = copy.cancel_preview(order_code, int(order["total_amount"]))
         elif kind is ActionType.RESCHEDULE:
             if target_date is None:
-                return WriteOutcome("NEEDS_DATE", "Which day would you like the delivery moved to?")
+                return WriteOutcome("NEEDS_DATE", copy.NEEDS_DATE)
             today = self.clock.now().astimezone(DEMO_TIMEZONE).date()
             if target_date <= today or order["status"] in {"delivered", "cancelled", "returned", "return_requested"}:
-                return WriteOutcome(
-                    "REFUSED", "I cannot move that delivery to that day. I can ask a human colleague to help."
-                )
+                return WriteOutcome("REFUSED", copy.RESCHEDULE_REFUSED)
             current = _local_datetime(order.get("requested_delivery_time"))
             if current is not None and current.date() == target_date:  # the caller asked for the day already booked
                 end_at = _local_datetime(order.get("requested_delivery_window_end"))
@@ -185,12 +183,9 @@ class WriteService:
                 oms_confirms=True,
             )
             if decision.allowed and not new_address:
-                return WriteOutcome("NEEDS_ADDRESS", "What is the new delivery address?")
+                return WriteOutcome("NEEDS_ADDRESS", copy.NEEDS_ADDRESS)
             if not decision.allowed:
-                return WriteOutcome(
-                    "REFUSED",
-                    "I cannot change the address on that order by phone. I can ask a human colleague to help.",
-                )
+                return WriteOutcome("REFUSED", copy.ADDRESS_REFUSED)
             changes = {"shipping_address": new_address}
             payload.update(new_address=new_address, fee_vnd=0)
             spoken = copy.address_preview(order_code)
@@ -294,7 +289,7 @@ class WriteService:
         action["confirmations"] += 1
         if action["confirmations"] < action["steps_required"]:
             await self.store.save_pending_action(action)
-            return WriteOutcome("CONFIRM_AGAIN", "Please confirm once more.", action)
+            return WriteOutcome("CONFIRM_AGAIN", copy.CONFIRM_AGAIN, action)
         await self._advance(action, PendingActionStatus.SUBMITTED)
         await self._audit(
             action,

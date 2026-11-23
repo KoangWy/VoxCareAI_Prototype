@@ -86,6 +86,8 @@ class PolicyCategory(StrEnum):
     INSTALLATION = "INSTALLATION"
     WARRANTY = "WARRANTY"
     RETURNS = "RETURNS"
+    ORDERS = "ORDERS"  # policy v2.0+: placing, cancelling and changing orders, prices and vouchers
+    SUPPORT = "SUPPORT"  # policy v2.0+: caller verification, personal data, automated assistant and human help
 
 
 POLICY_QUERY_ALL = "ALL"
@@ -159,6 +161,7 @@ class FallbackResolution(StrEnum):
     MANUAL_FINISH = "MANUAL_FINISH"
     CALLER_RETRY = "CALLER_RETRY"
     CALLER_REQUESTED_HANDOFF = "CALLER_REQUESTED_HANDOFF"
+    SILENCE_CAP_FINISH = "SILENCE_CAP_FINISH"
 
 
 class ErrorCode(StrEnum):

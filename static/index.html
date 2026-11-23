@@ -18,9 +18,9 @@
 
       <section class="intro" aria-labelledby="intro-title">
         <div>
-          <p class="eyebrow">ENGLISH · READ ONLY</p>
+          <p class="eyebrow">CALL LANGUAGE · <span id="call-language">Tự nhận diện · Auto-detect</span></p>
           <h2 id="intro-title">How can I help you today?</h2>
-          <p>Ask about an order or delivery (try ORD-1002), browse or compare TVs and washers, check the VOXCOM_500K voucher, or ask about shipping, installation, warranty and return policy. This fictional demo session is scoped to customer <strong>CUST-001</strong>.</p>
+          <p>Say “xin chào” to continue in Vietnamese or “hello” for English: the first words pick the language for the whole call. Ask about an order or delivery (try ORD-1002), browse or compare TVs and washers, check the VOXCOM_500K voucher, or ask about shipping, installation, warranty and return policy. This fictional demo session is scoped to customer <strong>CUST-001</strong>.</p>
         </div>
         <button id="reset-button" class="button secondary" type="button">Reset session</button>
       </section>
@@ -48,6 +48,7 @@
           <form id="text-form" class="text-form">
             <label for="message-input">Diagnostic text input</label>
             <div class="input-row"><input id="message-input" name="text" maxlength="2000" placeholder="Try: Where is order ORD-1002?" autocomplete="off" /><button class="button primary" type="submit">Send</button></div>
+            <div class="form-foot"><label class="speak-toggle" for="speak-replies"><input id="speak-replies" type="checkbox" checked /> Read replies aloud</label><span id="speak-status" class="muted small" aria-live="polite"></span></div>
             <p class="muted small">This helps verify the same session boundary. It does not replace the microphone demo.</p>
           </form>
           <div id="answer-card" class="answer-card" hidden><p class="eyebrow">VOXCARE RESPONSE</p><p id="answer-text"></p><div id="evidence-list" class="evidence-list"></div></div>
@@ -58,7 +59,7 @@
         <aside class="side-column">
           <section class="side-card"><p class="eyebrow">SESSION SCOPE</p><h2>Fictional customer</h2><label class="identity-label" for="caller-identity">Caller at call start</label><select id="caller-identity" class="identity-select"><option value="verified">Verified caller (simulated, OPD-04)</option><option value="unverified">Unverified caller</option></select><p id="customer-id" class="customer-id">CUST-001</p><p id="session-id" class="muted mono">Creating session…</p><p class="notice">Changes are previewed and recorded for VoxCom, never executed here. An unverified caller is asked for the phone number on the order.</p></section>
           <section class="side-card"><p class="eyebrow">VOICE PIPELINE</p><h2>Provider status</h2><ul id="provider-list" class="provider-list"><li class="muted">Loading configuration…</li></ul></section>
-          <section class="side-card limitations"><p class="eyebrow">DEMO LIMITS</p><p>English only · Simulated verification · No live agent transfer · Writes recorded, not executed</p><p>No latency or accuracy benchmark has been measured. Policy clauses, when shown, are fictional demo evidence.</p></section>
+          <section class="side-card limitations"><p class="eyebrow">DEMO LIMITS</p><p>Vietnamese or English, from the caller's first words · Simulated verification · No live agent transfer · Writes recorded, not executed</p><p>No latency or accuracy benchmark has been measured. Policy clauses, when shown, are fictional demo evidence.</p></section>
         </aside>
       </section>
       <footer><span>VoxCare AI · Prototype P1</span><span>Fictional data for demonstration</span></footer>

@@ -42,7 +42,7 @@ async def test_postgres_serves_the_same_rows_as_memory(pg):
         assert _strip([a] if a else []) == _strip([b] if b else [])
     order = await pg.get_order_by_code("ORD-1002")
     assert order["order_id"] == seed.order_id_for("ORD-1002") and len(order["order_id"]) == 32
-    assert order["total_amount"] == 18_990_000 and isinstance(order["total_amount"], int)
+    assert order["total_amount"] == 23_690_000 and isinstance(order["total_amount"], int)
     assert order["requested_delivery_time"] == datetime(2026, 10, 16, 2, tzinfo=UTC)  # 09:00 +07:00
     assert await pg.get_order_items(order["order_id"]) == await memory.get_order_items(order["order_id"])
     shipment = await pg.get_shipment_by_tracking("GHN-VN-882910")

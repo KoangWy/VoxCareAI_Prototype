@@ -10,11 +10,15 @@ from __future__ import annotations
 import os
 
 from ..config import ConfigError, ProviderSettings, load_provider_settings
+from ..locales import EN, VI, fixed_call_locale
 from .asr import AsrConnection, DeepgramConnection, VoskConnection
 from .base import ProviderUnavailable
 from .keyword import KeywordPlanner
 from .llm import AnthropicMessagesAdapter, CascadeDialogueProvider, OpenAIChatCompletionsAdapter, OpenAIResponsesAdapter
-from .tts import ElevenLabsTTS, PiperTTS, SpeechSynthesizer
+from .tts import ElevenLabsTTS, PiperTTS
+from .vieneu import VieNeuTTS
+
+SpeechSynthesizer = ElevenLabsTTS | PiperTTS | VieNeuTTS
 
 
 def _settings(code: str) -> ProviderSettings:
@@ -24,16 +28,41 @@ def _settings(code: str) -> ProviderSettings:
         raise ProviderUnavailable(str(exc), code=code) from None
 
 
-def asr_connection_from_env() -> AsrConnection:
+def asr_connection_from_env(locale: str = EN) -> AsrConnection:
     if _settings("ASR_PROVIDER_UNSUPPORTED").asr_provider == "vosk":
-        return VoskConnection.from_env()
-    return DeepgramConnection.from_env()
+        return VoskConnection.from_env(locale)
+    return DeepgramConnection.from_env(locale)
 
 
-def tts_from_env() -> SpeechSynthesizer:
-    if _settings("TTS_PROVIDER_UNSUPPORTED").tts_provider == "piper":
-        return PiperTTS.from_env()
-    return ElevenLabsTTS.from_env()
+def tts_from_env(locale: str = EN) -> SpeechSynthesizer:
+    # VOXCARE_TTS_PROVIDER_VI can give Vietnamese replies their own voice provider.
+    provider = _settings("TTS_PROVIDER_UNSUPPORTED").tts_provider_for(locale == VI)
+    if provider == "vieneu":
+        return VieNeuTTS.from_env(locale)
+    if provider == "piper":
+        return PiperTTS.from_env(locale)
+    return ElevenLabsTTS.from_env(locale)
+
+
+def call_speech_locales(locked: str | None = None) -> tuple[str, ...]:
+    """The languages a voice call can be answered in, primary first.
+
+    ``locked``: the call's language is already known (an earlier utterance or ``VOXCARE_CALL_LOCALE``). Otherwise
+    every language whose recognizer and voice are both configured; English is the primary (it is what a
+    single-language deployment speaks), Vietnamese joins when its models or provider settings are present.
+    """
+    wanted = locked or fixed_call_locale()
+    if wanted:
+        return (wanted,)
+    available = [EN]
+    for locale in (VI,):
+        try:
+            asr_connection_from_env(locale)
+            tts_from_env(locale)
+        except ProviderUnavailable:
+            continue
+        available.append(locale)
+    return tuple(available)
 
 
 def conversation_factory_from_env() -> CascadeDialogueProvider | KeywordPlanner | None:
@@ -80,4 +109,10 @@ def conversation_factory_from_env() -> CascadeDialogueProvider | KeywordPlanner 
     return CascadeDialogueProvider(primary, fallback, primary_timeout_s=timeout_s)
 
 
-__all__ = ["asr_connection_from_env", "conversation_factory_from_env", "tts_from_env"]
+__all__ = [
+    "SpeechSynthesizer",
+    "asr_connection_from_env",
+    "call_speech_locales",
+    "conversation_factory_from_env",
+    "tts_from_env",
+]

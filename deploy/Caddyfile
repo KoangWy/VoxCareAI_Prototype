@@ -1,0 +1,35 @@
+# Reverse proxy for VoxCare + VoxCom (docs/ops/DEPLOYMENT.md).
+# SITE_ADDRESS is a domain name (Caddy obtains and renews the certificate itself)
+# or ":80" for a plain-HTTP trial on a private network.
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# The application already sends its Content-Security-Policy, X-Frame-Options and Referrer-Policy.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+		-Server
+	}
+
+	# The API must not be indexed.
+	@private path /session/* /api/*
+	header @private X-Robots-Tag "noindex, nofollow"
+
+	# Health details are for the operator, not the internet.
+	@health path /healthz
+	respond @health 404
+
+	# WebSocket (/ws/voice) is proxied transparently; no read/write timeout is set, so calls are not cut.
+	reverse_proxy app:8000 {
+		health_uri /healthz
+		health_interval 15s
+		health_timeout 5s
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

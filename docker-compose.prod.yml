@@ -1,0 +1,111 @@
+# Single-host deployment of VoxCare + VoxCom (docs/ops/DEPLOYMENT.md).
+#
+#   cp deploy/.env.production.example deploy/.env.production   # then fill it in
+#   docker compose -f docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+#
+# Only Caddy publishes ports. The app, PostgreSQL and Redis are reachable on the internal network only.
+# docker-compose.yml (without ".prod") is the development file: it only starts PostgreSQL and Redis.
+
+name: voxcare
+
+services:
+  app:
+    build: .
+    image: voxcare:${VOXCARE_IMAGE_TAG:-local}
+    restart: unless-stopped
+    env_file:
+      - deploy/.env.production
+    environment:
+      VOXCARE_DATA_BACKEND: postgres
+      DATABASE_URL: postgresql://voxcare:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.production}@postgres:5432/voxcare
+      REDIS_URL: redis://redis:6379/0
+      CHROMA_PATH: data/chroma
+      VOXCARE_DB_RESET_ON_START: "off"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - voxcare-chroma:/app/data
+      - voxcare-cache:/home/voxcare/.cache
+      # Offline speech (image built with LOCAL_SPEECH=1): mount the downloaded models read-only.
+      # - ./models:/app/models:ro
+    # Loopback only: for the operator's curl /healthz and scripts/uptime_probe.py on the host.
+    ports:
+      - "127.0.0.1:8000:8000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    networks:
+      - internal
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: voxcare
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.production}
+      POSTGRES_DB: voxcare
+    volumes:
+      - voxcare-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voxcare -d voxcare"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Session state only: nothing here needs to survive a restart, so persistence stays off.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-ttl"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - internal
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    # Start only once the application answers: Caddy's first upstream check then passes at once,
+    # instead of serving 503 until its next 15-second check.
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - internal
+    logging: *logging
+
+networks:
+  internal:
+
+volumes:
+  voxcare-pg:
+  voxcare-chroma:
+  voxcare-cache:
+  caddy-data:
+  caddy-config:

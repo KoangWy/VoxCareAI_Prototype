@@ -43,7 +43,7 @@ class FakeASR:
 
 class QuickTTS:
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *_):
         return cls()
 
     async def stream(self, text):
@@ -61,7 +61,7 @@ class BlockingTTS:
         self.cancelled = Event()
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *_):
         instance = cls()
         cls.last = instance
         return instance
@@ -116,7 +116,7 @@ class BargeInMatrixTests(unittest.TestCase):
 
     def open_session(self, monkeypatch, client, *, judge, tts_cls, extra_env=None):
         asr = FakeASR()
-        monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+        monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
         monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", tts_cls.from_env)
         monkeypatch.setattr(api.boundary, "dialogue_factory", lambda: FakeDialogue())
         monkeypatch.setattr(api.boundary, "turn_controller_factory", lambda: TurnController(judge))
@@ -308,7 +308,7 @@ class RejudgeTests(unittest.TestCase):
             monkeypatch = pytest.MonkeyPatch()
             with monkeypatch.context() as patch:
                 asr = FakeASR()
-                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
                 patch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", QuickTTS.from_env)
                 judge = ScriptedJev(
                     [
@@ -383,7 +383,7 @@ class RejudgeTests(unittest.TestCase):
             monkeypatch = pytest.MonkeyPatch()
             with monkeypatch.context() as patch:
                 asr = FakeASR()
-                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
                 patch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", QuickTTS.from_env)
                 judge = ScriptedJev(
                     [
@@ -455,7 +455,7 @@ class CloseCodeTests(unittest.TestCase):
             monkeypatch = pytest.MonkeyPatch()
             with monkeypatch.context() as patch:
                 asr = FakeASR()
-                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
                 patch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", QuickTTS.from_env)
                 patch.setattr(api.boundary, "dialogue_factory", lambda: FakeDialogue())
                 patch.setenv("VOXCARE_TURN_MODE", "baseline")
@@ -481,7 +481,7 @@ class CloseCodeTests(unittest.TestCase):
             monkeypatch = pytest.MonkeyPatch()
             with monkeypatch.context() as patch:
                 asr = FakeASR()
-                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
                 patch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", QuickTTS.from_env)
                 patch.setattr(api.boundary, "dialogue_factory", lambda: FakeDialogue())
                 patch.setenv("VOXCARE_TURN_MODE", "baseline")
@@ -508,7 +508,7 @@ class CloseCodeTests(unittest.TestCase):
             monkeypatch = pytest.MonkeyPatch()
             with monkeypatch.context() as patch:
                 asr = FakeASR()
-                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+                patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
                 patch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", QuickTTS.from_env)
                 patch.setattr(api.boundary, "turn_controller_factory", lambda: TurnController(ScriptedJev([])))
                 patch.setattr(api.boundary, "dialogue_factory", lambda: FakeDialogue())
@@ -599,7 +599,7 @@ class ProtocolContractTests(unittest.TestCase):
 
 def _open_voice(patch, client, judge, *, tts_cls=QuickTTS, env=None):
     asr = FakeASR()
-    patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    patch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     patch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", tts_cls.from_env)
     patch.setattr(api.boundary, "dialogue_factory", lambda: FakeDialogue())
     patch.setattr(api.boundary, "turn_controller_factory", lambda: TurnController(judge))

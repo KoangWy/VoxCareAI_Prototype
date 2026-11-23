@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from .asr import AsrConnection, DeepgramConnection, VoskConnection
+from .asr import AsrConnection, DeepgramConnection, LanguageDetectingAsr, VoskConnection
 from .base import SYSTEM_PROMPT, ProviderStatus, ProviderUnavailable, provider_status
-from .factories import asr_connection_from_env, conversation_factory_from_env, tts_from_env
+from .factories import (
+    SpeechSynthesizer,
+    asr_connection_from_env,
+    call_speech_locales,
+    conversation_factory_from_env,
+    tts_from_env,
+)
 from .llm import AnthropicMessagesAdapter, CascadeDialogueProvider, OpenAIChatCompletionsAdapter, OpenAIResponsesAdapter
-from .tts import ElevenLabsTTS, PiperTTS, SpeechSynthesizer
+from .tts import ElevenLabsTTS, PiperTTS
+from .vieneu import VieNeuTTS
 
 __all__ = [
     "SYSTEM_PROMPT",
@@ -15,14 +22,17 @@ __all__ = [
     "CascadeDialogueProvider",
     "DeepgramConnection",
     "ElevenLabsTTS",
+    "LanguageDetectingAsr",
     "OpenAIChatCompletionsAdapter",
     "OpenAIResponsesAdapter",
     "PiperTTS",
     "ProviderStatus",
     "ProviderUnavailable",
     "SpeechSynthesizer",
+    "VieNeuTTS",
     "VoskConnection",
     "asr_connection_from_env",
+    "call_speech_locales",
     "conversation_factory_from_env",
     "provider_status",
     "tts_from_env",

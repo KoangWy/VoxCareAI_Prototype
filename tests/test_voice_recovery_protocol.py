@@ -39,7 +39,7 @@ class FakeASR:
 
 class FakeTTS:
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *_):
         return cls()
 
     async def stream(self, text):
@@ -114,7 +114,7 @@ def receive_until(websocket, predicate, limit=30):
 
 def configure_fake_voice(monkeypatch, dialogue):
     asr = FakeASR()
-    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", FakeTTS.from_env)
     monkeypatch.setattr(api.boundary, "dialogue_factory", lambda: dialogue)
     monkeypatch.setenv("VOXCARE_TURN_MODE", "baseline")
@@ -147,7 +147,7 @@ def send_final_and_quiet(asr, socket, text="Track ORD-1002"):
 
 def test_ws_voice_to_policy_evidence_tts_and_playback_ack(monkeypatch):
     asr = FakeASR()
-    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", FakeTTS.from_env)
     monkeypatch.setattr(
         api.boundary,
@@ -246,7 +246,7 @@ def test_ws_voice_to_policy_evidence_tts_and_playback_ack(monkeypatch):
 
 def test_ws_jev_configuration_failure_requires_explicit_finish_and_does_not_fake_success(monkeypatch):
     asr = FakeASR()
-    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", FakeTTS.from_env)
     monkeypatch.setattr(
         api.boundary,
@@ -254,6 +254,7 @@ def test_ws_jev_configuration_failure_requires_explicit_finish_and_does_not_fake
         lambda: FakeDialogue(PlannedToolCall("lookup_order_details", {"order_code": "ORD-1002"})),
     )
     monkeypatch.setenv("VOXCARE_TURN_MODE", "jev")
+    monkeypatch.setenv("VOXCARE_TURN_FALLBACK", "off")  # strict path; the default is in test_turn_fallback.py
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
 
     with TestClient(api.app) as client:
@@ -441,7 +442,7 @@ def test_reset_cancels_slow_provider_and_invalidates_old_session(monkeypatch):
 def test_jev_receives_masked_prior_turn_and_can_evaluate_stable_partial(monkeypatch):
     asr = FakeASR()
     judge = RecordingJev()
-    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", FakeTTS.from_env)
     monkeypatch.setattr(
         api.boundary,
@@ -505,7 +506,7 @@ def test_jev_holds_and_joins_resumed_deepgram_segments_then_discards_late_final(
     judge = RecordingJev()
     judge.scores = [0.1, 0.95]
     dialogue = FakeDialogue(PlannedToolCall("lookup_order_details", {"order_code": "ORD-1002"}))
-    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", FakeTTS.from_env)
     monkeypatch.setattr(api.boundary, "dialogue_factory", lambda: dialogue)
     monkeypatch.setattr(api.boundary, "turn_controller_factory", lambda: TurnController(judge))
@@ -613,7 +614,7 @@ def test_new_quiet_stable_transcript_cancels_old_jev_call_and_uses_latest_versio
     asr = FakeASR()
     judge = RevisionAwareJev()
     dialogue = FakeDialogue(PlannedToolCall("lookup_order_details", {"order_code": "ORD-1002"}))
-    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda: asr)
+    monkeypatch.setattr(voxcare_providers.DeepgramConnection, "from_env", lambda *_: asr)
     monkeypatch.setattr(voxcare_providers.ElevenLabsTTS, "from_env", FakeTTS.from_env)
     monkeypatch.setattr(api.boundary, "dialogue_factory", lambda: dialogue)
     monkeypatch.setattr(api.boundary, "turn_controller_factory", lambda: TurnController(judge))

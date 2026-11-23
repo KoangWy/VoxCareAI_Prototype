@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ from .observability.audit import AuditWriter
 from .security import pii
 from .security.tokens import TokenService
 from .session.dialogue import DialogueManager, Flags
-from .storage import seed
+from .storage import seed, seed_ops
 from .storage.db import MemoryRepository, PostgresRepository, Repository
 from .storage.embeddings import CALIBRATED_THRESHOLDS, create_embedder
 from .storage.fake_oms import FakeVoxComOMS
@@ -60,6 +61,7 @@ class Runtime:
     tokens: TokenService
     oms: FakeVoxComOMS
     pg_server: Any = None
+    ops: Any = None  # the VoxCom operations layer; not part of this prototype
     notes: list[str] = field(default_factory=list)
 
     async def aclose(self) -> None:
@@ -126,7 +128,8 @@ def _policy_store(settings: DataSettings) -> tuple[PolicyVectorStore | None, str
     try:
         # Load the embedding model now: when the collection is reused, the first caller question would otherwise
         # pay the model load and hit the 1.5 s tool timeout (log SES-345e37a0, turn 16: retried after a timeout).
-        embedder.embed(["warm-up"])
+        # A full query also opens the Chroma index (the first one took 2.8 s cold in the container, 2026-11-20).
+        store.query("warranty period", category="ALL", top_k=1)
     except Exception as exc:  # a failing embedder surfaces on the first query and in /healthz
         notes.append(f"policy embedder warm-up failed: {exc}")
     _VECTOR_STORES[key] = store
@@ -146,8 +149,9 @@ async def build_runtime(settings: DataSettings | None = None, *, clock: Clock | 
     notes: list[str] = []
     pg_server = None
     repository: Repository
+    profile = os.getenv("VOXCARE_SEED_PROFILE", "core").strip().lower() or "core"
     if settings.backend == "memory":
-        repository = MemoryRepository()
+        repository = MemoryRepository(profile=profile)
         notes.append("VOXCARE_DATA_BACKEND=memory: seed rows in process memory instead of PostgreSQL")
     else:
         dsn = settings.database_url
@@ -156,7 +160,7 @@ async def build_runtime(settings: DataSettings | None = None, *, clock: Clock | 
             notes.append("embedded PostgreSQL (pgserver) in data/pg")
         postgres = PostgresRepository(dsn, schema=settings.db_schema)
         await postgres.open()
-        await postgres.ensure_schema(reset=settings.db_reset_on_start)
+        await postgres.ensure_schema(reset=settings.db_reset_on_start, profile=profile)
         repository = postgres
     client, redis_backend = create_redis_client(settings.redis_url)
     store = RedisStore(
@@ -190,6 +194,11 @@ def assemble(
         names=[row["full_name"] for row in seed.CUSTOMERS] + [row["driver_name"] for row in seed.SHIPMENTS],
         addresses=[row["default_address"] for row in seed.CUSTOMERS] + [row["shipping_address"] for row in seed.ORDERS],
     )
+    if getattr(repository, "profile", "core") == "full":
+        pii.masker.learn(
+            names=[row["full_name"] for row in seed_ops.CUSTOMERS] + [row["driver_name"] for row in seed_ops.SHIPMENTS],
+            addresses=[row["default_address"] for row in seed_ops.CUSTOMERS],
+        )
     middleware = ToolMiddleware(
         orders=OrderService(repository, timeout_s=timeout_s),
         shipments=ShipmentService(repository, timeout_s=timeout_s),
@@ -214,8 +223,10 @@ def assemble(
             fr_auth_02=settings.fr_auth_02,
             fr_sec_01=settings.fr_sec_01,
             write_mode=settings.write_mode,
+            reply_style=settings.reply_style,
         ),
     )
+    tokens = TokenService(ttl_s=settings.session_ttl_s)
     return Runtime(
         settings=settings,
         clock=clock,
@@ -228,7 +239,7 @@ def assemble(
         middleware=middleware,
         writes=writes,
         dialogue=dialogue,
-        tokens=TokenService(ttl_s=settings.session_ttl_s),
+        tokens=tokens,
         oms=oms,
         pg_server=pg_server,
         notes=list(notes or []),

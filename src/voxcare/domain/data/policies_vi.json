@@ -1,0 +1,153 @@
+{
+  "corpus_id": "VOXCOM-DEMO-POLICY-V1",
+  "corpus_version": "3.0-demo",
+  "language": "vi",
+  "notice": "Vietnamese wording of the fictional VoxCom demo policy clauses in policies.json (policy v3.0, 29 clauses, policy table 3.0 of 22 November 2026), spoken on Vietnamese calls. Every number, unit and clause reference matches the English clause, and the English text remains the retrieval source and the authoritative wording.",
+  "clauses": {
+    "POL-SHIP-001": {
+      "clause_ref": "Clause 1.1",
+      "title_vi": "Bán kính giao hàng tiêu chuẩn và phụ phí theo khoảng cách",
+      "content_vi": "Miễn phí giao hàng tiêu chuẩn cho đơn hàng có tổng giá trị giỏ hàng trên 500.000 VND trong bán kính 10 km tính từ kho xử lý đơn hàng VoxCom gần nhất; giỏ hàng từ 500.000 VND trở xuống trả 30.000 VND. Với địa chỉ giao hàng cách kho từ 10 km đến 30 km, áp dụng phụ phí vận chuyển 10.000 VND/km đối với thiết bị tiêu chuẩn, cho mỗi km sau 10 km đầu tiên. Khoảng cách tính từ kho VoxCom gần nhất đến phường, xã nhận hàng và được tính khi thanh toán; đơn hàng xuất từ nhiều kho chỉ trả một phí giao hàng, theo kho xa nhất. Giao hàng tiêu chuẩn áp dụng đến 30 km. Với địa chỉ xa hơn 30 km, VoxCom báo phí vận chuyển theo khu vực trước khi xác nhận đơn, và anh chị có thể hủy miễn phí nếu không đồng ý với mức phí này."
+    },
+    "POL-SHIP-002": {
+      "clause_ref": "Clause 1.2",
+      "title_vi": "Hàng cồng kềnh, khuân vác thang bộ và thanh toán khi nhận hàng",
+      "content_vi": "Các thiết bị cồng kềnh (tủ lạnh trên 300L, máy giặt trên 9kg và TV trên 55 inch) được giao bởi đội 2 người chuyên trách. Tại nhà ở không có thang máy chở hàng hoạt động, việc khuân vác bằng thang bộ tính phụ phí 50.000 VND/tầng, bắt đầu từ tầng hai. Nếu số tầng hoặc tình trạng thang máy khác với thông tin đã khai báo, nhân viên giao hàng báo phần chênh lệch và chỉ tiếp tục khi anh chị đồng ý. Nếu lối đi quá hẹp để đưa hàng lên, VoxCom trước tiên giải thích phương án dùng cẩu hoặc tời và chi phí bên thứ ba theo báo giá của đối tác; anh chị đồng ý, đổi địa điểm nhận hàng hoặc hủy miễn phí. Nhân viên giao hàng không tháo cửa, lan can hoặc khung cửa sổ. Thanh toán khi nhận hàng (COD) được chấp nhận tối đa 20.000.000 VND mỗi đơn hàng. Khách hàng được mở thùng carton bên ngoài để kiểm tra hư hỏng ngoại quan do vận chuyển trước khi thanh toán."
+    },
+    "POL-SHIP-003": {
+      "clause_ref": "Clause 1.3",
+      "title_vi": "Hãng vận chuyển, theo dõi đơn và giao hàng không thành công",
+      "content_vi": "Đơn hàng được xác nhận từ 08:00 đến 21:00; đơn đặt sau 21:00 được xác nhận vào sáng hôm sau. VoxCom giao kiện hàng cho các hãng vận chuyển đối tác như GHN, GHTK, J&T Express, SPX Express và Viettel Post. Trạng thái giao hàng và ngày giao dự kiến được đọc từ dữ liệu của hãng vận chuyển tại thời điểm anh chị gọi; khi hãng vận chuyển chưa có ngày dự kiến thì VoxCare không đưa ra ngày, và anh chị sẽ nhận SMS khi lịch giao được sắp xếp. Nếu hãng vận chuyển không liên lạc được với anh chị hoặc không vào được địa chỉ, hàng sẽ được giao lại; sau ba lần giao không thành công, kiện hàng được trả về VoxCom. Đơn giao xa hơn 30 km do đối tác vận chuyển khu vực đảm nhận và mất 2 đến 6 ngày làm việc sau khi đơn được xác nhận."
+    },
+    "POL-SHIP-004": {
+      "clause_ref": "Clause 1.4",
+      "title_vi": "Báo sự cố khi giao hàng và hư hỏng ngoại quan",
+      "content_vi": "Anh chị có thể báo sự cố xảy ra trong lúc giao hàng hoặc lắp đặt, như bao bì hư hỏng, giao sai hoặc thiếu hàng, hoặc thái độ của nhân viên giao hàng, qua VoxCare, tổng đài VoxCom 1800 6868 hoặc mục Hỗ trợ trên website; mỗi phản ánh đều có mã phiếu. Việc ghi nhận phản ánh tự nó chưa phải là quyết định đổi hàng hay bồi thường. Sản phẩm cần lắp đặt được kiểm tra hư hỏng ngoại quan cùng kỹ thuật viên trước khi lắp. Hư hỏng ngoại quan như móp, trầy phát hiện khi nhận hàng hoặc trước khi lắp đặt: anh chị có thể từ chối nhận hoặc được đổi sản phẩm mới miễn phí. Báo trong vòng 48 giờ kể từ khi nhận hàng, kèm ảnh bao bì và sản phẩm, và được xác nhận là hư hỏng do vận chuyển: anh chị được đổi 1 đổi 1, hoặc giữ sản phẩm và nhận voucher 5% giá hóa đơn, tối đa 500.000 VND. Sau 48 giờ, hư hỏng ngoại quan không còn được xem xét, nhưng bảo hành chức năng vẫn áp dụng. Vui lòng giữ thùng carton, xốp và phụ kiện trong 30 ngày phòng khi cần trả hàng."
+    },
+    "POL-INST-001": {
+      "clause_ref": "Clause 2.1",
+      "title_vi": "Phạm vi lắp đặt miễn phí tiêu chuẩn",
+      "content_vi": "Dịch vụ lắp đặt miễn phí tiêu chuẩn gồm lắp chân đế để bàn cho TV, nối ống cấp nước và ống thoát nước theo nhà sản xuất cho máy giặt, và đặt cân bằng kèm cấp điện chạy thử lần đầu cho tủ lạnh. Với máy lạnh treo tường, công lắp đặt miễn phí, kể cả 3 m ống đồng và dây điện đi kèm máy; giá đỡ dàn nóng, ống đồng vượt quá 3 m và cầu dao riêng được tính phí theo bảng giá tại điều 2.4."
+    },
+    "POL-INST-002": {
+      "clause_ref": "Clause 2.2",
+      "title_vi": "Treo tường, khoan và vật tư phụ",
+      "content_vi": "Khoan tường gạch, bê tông, giá treo chuyên dụng và ống đồng máy lạnh vượt quá 3m đi kèm theo máy được tính phí đúng theo bảng giá vật tư phụ công bố của VoxCom tại điều 2.4. Kỹ thuật viên bắt buộc cung cấp báo giá chi tiết bản in hoặc bản điện tử và có xác nhận bằng lời hoặc chữ ký của khách hàng trước khi khoan hoặc lắp đặt. Mọi khoản thanh toán đều có biên nhận."
+    },
+    "POL-INST-003": {
+      "clause_ref": "Clause 2.3",
+      "title_vi": "Lịch hẹn lắp đặt",
+      "content_vi": "Lắp đặt là dịch vụ kèm theo chỉ dành cho các nhóm sản phẩm đủ điều kiện. Lịch hẹn được đặt vào một trong các khung giờ VoxCom đưa ra cho địa chỉ của anh chị, và không được trùng với lịch giao của cùng đơn hàng. Anh chị chọn khung giờ, không chọn kỹ thuật viên cụ thể. Phí lắp đặt nếu có và việc sản phẩm có đủ điều kiện hay không được giải thích trước khi anh chị xác nhận. Lịch hẹn có thể thay đổi cho đến khi kỹ thuật viên đã xuất phát đến địa chỉ của anh chị; sau đó, nhân viên VoxCom xử lý việc thay đổi. Vui lòng cung cấp đúng số điện thoại, địa chỉ, tầng và tình trạng thang máy, có mặt hoặc cử người tiếp kỹ thuật viên trong khung giờ, và chuẩn bị điện, nước cùng lối đi thông thoáng. Tại chung cư, anh chị xin phép ban quản lý tòa nhà cho việc thi công và khoan tường trước ngày lắp đặt."
+    },
+    "POL-INST-004": {
+      "clause_ref": "Clause 2.4",
+      "title_vi": "Bảng giá vật tư phụ, khảo sát, tháo dỡ và di dời",
+      "content_vi": "Bảng giá vật tư phụ công bố của VoxCom (giá tham khảo, đã gồm VAT): khảo sát trước khi mua 100.000 VND mỗi lần, được trừ vào phí dịch vụ nếu anh chị mua trong vòng 7 ngày. Ống đồng máy lạnh vượt quá 3 m đi kèm, có bảo ôn và băng quấn, giá 200.000 VND mỗi mét cho máy 1 đến 1,5 HP và 250.000 VND mỗi mét cho máy 2 đến 2,5 HP; dây điện thêm 15.000 VND mỗi mét; ống thoát nước thêm 10.000 VND mỗi mét; giá đỡ dàn nóng tiêu chuẩn 200.000 VND mỗi bộ; cầu dao riêng 150.000 VND. Giá treo TV cố định, kèm công lắp, giá 250.000 VND cho TV đến 55 inch và 400.000 VND cho TV trên 55 inch; giá treo TV xoay 600.000 VND. Khoan tường 30.000 VND mỗi lỗ với tường gạch và 60.000 VND mỗi lỗ với tường bê tông; đục tường đi ống âm 80.000 VND mỗi mét, chưa gồm trát hoàn thiện. Tháo máy lạnh treo tường cũ 200.000 VND; tháo và lắp lại tại cùng địa chỉ 600.000 VND, chưa gồm vật tư mới; vệ sinh máy khi lắp lại 150.000 VND. Cẩu, giàn giáo hoặc thi công dây treo tính theo báo giá của đối tác và chỉ thực hiện khi anh chị đồng ý. Dịch vụ tháo và lắp lại cũng áp dụng cho máy không mua tại VoxCom; kỹ thuật viên kiểm tra máy trước khi làm, và VoxCom không bảo hành linh kiện của máy đó."
+    },
+    "POL-INST-005": {
+      "clause_ref": "Clause 2.5",
+      "title_vi": "Bảo hành tay nghề lắp đặt",
+      "content_vi": "Lỗi trong phần lắp đặt của VoxCom, như rò nước tại mối nối, xì gas tại đầu nối hoặc giá đỡ bị lỏng, được sửa miễn phí trong 12 tháng kể từ ngày lắp đặt. Cam kết này chỉ áp dụng cho phần lắp đặt; lỗi của chính sản phẩm theo bảo hành của hãng tại mục 3."
+    },
+    "POL-WAR-001": {
+      "clause_ref": "Clause 3.1",
+      "title_vi": "Bảo hành Samsung & phân tầng bảo hành Inverter theo ngày mua",
+      "content_vi": "Thiết bị điện tử tiêu dùng Samsung được bảo hành toàn diện 24 tháng của nhà sản xuất kể từ ngày mua chính thức. Với linh kiện Digital Inverter (máy nén tủ lạnh và động cơ máy giặt), thời hạn bảo hành được phân tầng theo ngày mua, phù hợp với điều khoản chính thức của nhà sản xuất: (1) Sản phẩm mua từ 01/11/2022 đến 31/03/2026: bảo hành 20 năm cho máy nén/động cơ Digital Inverter. (2) Sản phẩm mua từ 01/04/2026 trở đi: bảo hành 10 năm cho máy nén/động cơ Digital Inverter. Kỹ thuật viên được cử đến tận nhà đối với TV từ 43 inch trở lên và mọi thiết bị gia dụng lớn. Bảo hành không áp dụng cho nứt vỡ tấm nền màn hình do va đập, vào nước hoặc ẩm, sét đánh hoặc quá áp, và tự ý tháo vỏ máy."
+    },
+    "POL-WAR-002": {
+      "clause_ref": "Clause 3.2",
+      "title_vi": "Bảo hành LG & bảo vệ động cơ Inverter Direct Drive",
+      "content_vi": "Thiết bị điện tử tiêu dùng LG được bảo hành toàn diện 24 tháng cho linh kiện và công sửa chữa, có dịch vụ tại nhà cho thiết bị gia dụng lớn. Động cơ máy giặt Inverter Direct Drive và máy nén tủ lạnh Smart Inverter được bảo hành linh kiện mở rộng 10 năm. Kiểm tra bảo hành tại nhà được miễn phí trong phạm vi nội thành đối với thiết bị gia dụng lớn. Tivi LG dưới 32 inch và tủ lạnh dưới 70 lít được bảo hành tại trung tâm bảo hành ủy quyền của LG: khách hàng mang sản phẩm đến."
+    },
+    "POL-WAR-003": {
+      "clause_ref": "Clause 3.3",
+      "title_vi": "Bảo hành Panasonic & điều khoản linh kiện",
+      "content_vi": "Thời hạn bảo hành tiêu chuẩn của thiết bị gia dụng Panasonic tùy theo xuất xứ của sản phẩm, như in trên phiếu bảo hành: 24, 36 hoặc 12 tháng. Thời hạn của từng mẫu cụ thể được xác nhận theo số serial trước khi bảo hành. Máy nén tủ lạnh Inverter của Panasonic được bảo hành 12 năm; động cơ máy giặt được bảo hành 10 năm. Dịch vụ bảo hành chính hãng được sắp xếp qua trung tâm bảo hành ủy quyền hoặc tổng đài khách hàng 1800 1593."
+    },
+    "POL-WAR-004": {
+      "clause_ref": "Clause 3.4",
+      "title_vi": "Yêu cầu bảo hành",
+      "content_vi": "VoxCom là đầu mối duy nhất cho dịch vụ bảo hành; anh chị không cần tự liên hệ hãng. Để tìm đơn mua, VoxCom chỉ cần số điện thoại đã dùng khi đặt hàng hoặc mã đơn hàng; không cần hóa đơn giấy hay phiếu bảo hành. VoxCom trước tiên xác minh đơn hàng là của anh chị, sau đó cần biết sản phẩm, số serial và mô tả lỗi. VoxCare có thể hỏi tối đa ba câu để khoanh vùng lỗi; nếu vẫn chưa rõ nguyên nhân, yêu cầu được chuyển cho chuyên viên VoxCom kèm câu trả lời của anh chị để anh chị không phải nhắc lại. Việc tiếp nhận yêu cầu không có nghĩa là đã chấp thuận sửa chữa hay đổi mới: VoxCom hoặc trung tâm bảo hành ủy quyền của hãng quyết định sau khi kiểm tra sản phẩm, và thông báo tình trạng yêu cầu cho anh chị."
+    },
+    "POL-WAR-005": {
+      "clause_ref": "Clause 3.5",
+      "title_vi": "Cam kết thời gian sửa chữa trong 12 tháng đầu",
+      "content_vi": "Trong 12 tháng đầu sau khi nhận hàng, VoxCom cam kết sửa xong trong 15 ngày kể từ khi VoxCom hoặc trung tâm bảo hành của hãng nhận sản phẩm. Nếu việc sửa chữa kéo dài quá 15 ngày, hoặc cùng một lỗi tái phát trong 30 ngày sau khi sửa, anh chị có thể chọn đổi sang cùng mẫu hoặc trả hàng hoàn tiền, với mức phí bằng một nửa mức quy định tại điều 4.5. Từ tháng thứ 13, áp dụng điều khoản của hãng tại điều 3.1 đến điều 3.3."
+    },
+    "POL-RET-001": {
+      "clause_ref": "Clause 4.1",
+      "title_vi": "Đổi 1 đổi 1 sản phẩm lỗi trong 30 ngày",
+      "content_vi": "Khách hàng mua lẻ được đổi 1 đổi 1 sản phẩm cùng loại trong vòng 30 ngày kể từ ngày nhận hàng đã xác thực nếu sản phẩm có lỗi kỹ thuật do nhà sản xuất, được kỹ thuật viên VoxCom hoặc kỹ thuật viên ủy quyền của hãng xác nhận. Nếu cùng mẫu đã hết hàng, anh chị có thể trả sản phẩm lỗi để được hoàn tiền toàn bộ. Sản phẩm phải kèm thùng carton gốc của nhà sản xuất, xốp bảo vệ, phụ kiện đi kèm và số serial trùng khớp."
+    },
+    "POL-RET-002": {
+      "clause_ref": "Clause 4.2",
+      "title_vi": "Phí thu hồi và trả hàng do đổi ý",
+      "content_vi": "Nếu yêu cầu trả hàng do lỗi nhà sản xuất đã xác minh hoặc giao sai mã sản phẩm, VoxCom chịu 100% chi phí thu hồi. Trả hàng do đổi ý với sản phẩm không lỗi được nhận trong vòng 15 ngày kể từ khi nhận hàng nếu sản phẩm chưa lắp đặt hoặc kích hoạt và được trả lại đầy đủ hộp, phụ kiện và quà tặng. Phí là 10% giá hóa đơn nếu tem niêm phong của nhà sản xuất còn nguyên, hoặc 20% nếu đã mở hộp nhưng sản phẩm chưa sử dụng và không trầy xước. Khi trả hàng do đổi ý, anh chị trả phí thu hồi theo mức phí giao hàng tại điều 1.1 hoặc mang sản phẩm đến kho VoxCom. Sản phẩm đã lắp đặt hoặc đã sử dụng, hoặc đã quá 15 ngày kể từ khi nhận hàng, không được nhận trả do đổi ý."
+    },
+    "POL-RET-003": {
+      "clause_ref": "Clause 4.3",
+      "title_vi": "Cách xử lý yêu cầu đổi, trả và hoàn tiền",
+      "content_vi": "Anh chị có thể nhờ VoxCare ghi nhận yêu cầu đổi sản phẩm, trả hàng hoàn tiền, hoặc sửa chữa theo bảo hành. Trước khi gửi, VoxCare đọc lại yêu cầu và đề nghị anh chị xác nhận. Sau đó VoxCom kiểm tra lại điều kiện; phiếu trả hàng (RMA) chỉ được mở sau khi kỹ thuật viên VoxCom hoặc kỹ thuật viên ủy quyền của hãng xác nhận lỗi. Việc chấp thuận, thu hồi, đổi mới và hoàn tiền do VoxCom quyết định và thực hiện, không phải trợ lý giọng nói. Sau khi việc hủy đơn hoặc trả hàng được xử lý, tiền được hoàn về phương thức thanh toán ban đầu trong thời hạn tại điều 4.4."
+    },
+    "POL-RET-004": {
+      "clause_ref": "Clause 4.4",
+      "title_vi": "Thời gian hoàn tiền theo phương thức thanh toán",
+      "content_vi": "VoxCom hoàn tiền trong vòng 3 ngày làm việc sau khi đơn hàng bị hủy hoặc sản phẩm trả lại về đến kho, luôn về phương thức thanh toán ban đầu. Để tham khảo, tiền sau đó đến tài khoản của anh chị trong 3 đến 7 ngày làm việc với VNPAY QR, 5 đến 10 ngày làm việc với thẻ ATM nội địa và 7 đến 15 ngày làm việc với thẻ quốc tế, có thể hiện ở kỳ sao kê tiếp theo. Với đơn thanh toán khi nhận hàng, VoxCom chuyển khoản trong 3 đến 5 ngày làm việc sau khi anh chị cung cấp tài khoản ngân hàng đứng tên người đặt hàng. Đây là thời gian tham khảo; thời gian thực tế do ngân hàng hoặc đơn vị phát hành thẻ quyết định. Phí giao hàng và phí khuân vác được hoàn khi lỗi thuộc về VoxCom hoặc hãng vận chuyển, và voucher đã dùng chỉ được cấp lại khi lỗi thuộc về VoxCom."
+    },
+    "POL-RET-005": {
+      "clause_ref": "Clause 4.5",
+      "title_vi": "Lỗi từ tháng thứ 2 đến tháng thứ 12: phí đổi và trả hàng",
+      "content_vi": "Từ tháng thứ hai đến tháng thứ mười hai sau khi nhận hàng, sản phẩm có lỗi nhà sản xuất mặc định được sửa chữa theo bảo hành, với cam kết tại điều 3.5. Nếu anh chị muốn đổi máy mới thay vì sửa, phí là 10% giá hóa đơn cho mỗi tháng tính từ tháng 2: 10% ở tháng 2, 20% ở tháng 3, tối đa 50%. Trả hàng hoàn tiền chịu mức phí đó cộng thêm 10%, tối đa 60%. Nếu VoxCom không giữ cam kết sửa chữa tại điều 3.5, anh chị chỉ trả một nửa các mức phí này. Ví dụ, máy giặt giá 10.000.000 VND bị lỗi động cơ ở tháng 4 và anh chị chọn đổi máy mới: phí là 30%, tức 3.000.000 VND; nếu lần sửa trước kéo dài quá 15 ngày, phí là 15%, tức 1.500.000 VND. Không nhận trả hàng do đổi ý sau ngày thứ 15, và từ tháng 13 áp dụng bảo hành của hãng."
+    },
+    "POL-RET-006": {
+      "clause_ref": "Clause 4.6",
+      "title_vi": "Thiếu phụ kiện và quà tặng",
+      "content_vi": "Nếu sản phẩm lỗi bị thiếu phụ kiện đi kèm, việc đổi hàng vẫn được thực hiện: mỗi phụ kiện thiếu được tính theo giá phụ kiện chính hãng, tổng cộng tối đa 5% giá hóa đơn, nhưng vẫn cần thùng carton gốc và số serial trùng khớp. Quà tặng kèm sản phẩm được trả lại cùng sản phẩm; quà bị mất hoặc đã dùng được trừ theo giá niêm yết. Hàng đặt làm riêng, vật tư tiêu hao đã mở như lõi lọc và pin, và mã phần mềm đã kích hoạt không được đổi."
+    },
+    "POL-RET-007": {
+      "clause_ref": "Clause 4.7",
+      "title_vi": "Sản phẩm trưng bày",
+      "content_vi": "Sản phẩm trưng bày được ghi rõ là hàng trưng bày trên trang sản phẩm và trên hóa đơn. Lỗi kỹ thuật trong vòng 30 ngày kể từ khi nhận hàng được đổi sang sản phẩm trưng bày tương đương nếu còn, hoặc hoàn tiền toàn bộ; hàng trưng bày không nhận trả do đổi ý, và sau 30 ngày áp dụng thời hạn bảo hành còn lại của hãng."
+    },
+    "POL-ORD-001": {
+      "clause_ref": "Clause 5.1",
+      "title_vi": "Đặt hàng",
+      "content_vi": "Đơn hàng được đặt trên website bán hàng của VoxCom hoặc qua nhân viên kinh doanh VoxCom. Trợ lý giọng nói VoxCare tư vấn sản phẩm trước khi mua nhưng không đặt hàng hay nhận thanh toán. Nếu anh chị muốn mua, VoxCare ghi nhận yêu cầu, kèm sản phẩm và voucher anh chị nêu, và chuyên viên kinh doanh VoxCom sẽ liên hệ qua điện thoại hoặc SMS trong giờ làm việc để hoàn tất đơn hàng. Phương thức thanh toán gồm thanh toán khi nhận hàng cho đơn đến 20.000.000 VND (đơn lớn hơn thanh toán trực tuyến), VNPAY QR, thẻ ATM nội địa và thẻ quốc tế Visa, Mastercard và JCB. Đơn trả trước chưa thanh toán sau 24 giờ sẽ tự động bị hủy, và anh chị được báo qua SMS. Trên website, anh chị có thể đặt hàng bằng tài khoản hoặc không cần đăng nhập: đơn không đăng nhập được lưu theo số điện thoại người nhận, tra cứu bằng mã đơn và số điện thoại đó, và hiện trong tài khoản nếu sau này anh chị đăng ký bằng cùng số. Khi đặt hàng, anh chị có thể chọn ngày giao mong muốn trong 7 ngày tới và khung giờ 08:00 đến 11:00, 13:00 đến 16:00 hoặc 17:00 đến 20:00; VoxCom gọi xác nhận trước khi giao, và ngày giao có thể đổi nếu hàng phải chuyển từ kho khác. Địa chỉ ngoài 30 km không chọn khung giờ. Hóa đơn VAT cho công ty cần tên công ty, mã số thuế 10 hoặc 13 chữ số, địa chỉ đăng ký và email; hóa đơn điện tử được gửi qua email sau khi giao hàng."
+    },
+    "POL-ORD-002": {
+      "clause_ref": "Clause 5.2",
+      "title_vi": "Giá, tồn kho và voucher",
+      "content_vi": "Giá và tồn kho được thông báo theo dữ liệu trong hệ thống VoxCom tại thời điểm anh chị gọi. Tồn kho được báo cho sản phẩm anh chị hỏi; số lượng của cả một ngành hàng không được báo qua điện thoại, và anh chị có thể xem mọi mẫu trên website bán hàng của VoxCom. Mỗi mã voucher có điều kiện riêng: ngành hàng áp dụng, giá trị đơn tối thiểu, mức giảm tối đa và thời hạn sử dụng. Mã đã hết hạn hoặc đã ngừng áp dụng không còn hiệu lực. Việc báo thông tin voucher không giữ trước mức giảm; mức giảm được áp dụng khi đặt hàng. Mỗi đơn hàng áp dụng một voucher, voucher không quy đổi thành tiền mặt, và đơn đổi hàng giữ nguyên ưu đãi của đơn gốc."
+    },
+    "POL-ORD-003": {
+      "clause_ref": "Clause 5.3",
+      "title_vi": "Hủy đơn hàng",
+      "content_vi": "Đơn hàng có thể hủy khi đang chờ xác nhận, đã xác nhận hoặc đang xử lý. Trước khi gửi yêu cầu hủy, VoxCare cho anh chị biết tổng tiền đơn hàng và phí nếu có, rồi đề nghị anh chị xác nhận. Khi đơn hàng đã được giao cho hãng vận chuyển hoặc đang được giao, đơn không thể hủy nữa, và VoxCom không ghi nhận yêu cầu hủy cho đơn đó. Anh chị vẫn có thể từ chối nhận hàng khi tài xế gọi: đơn thanh toán khi nhận hàng thì không mất phí, còn đơn trả trước được hoàn tiền toàn bộ sau khi hàng về kho và được kiểm tra còn nguyên vẹn, trừ phí vận chuyển khu vực cho đơn giao xa hơn 30 km nếu đã thu. Sau khi đã nhận hàng, anh chị có thể yêu cầu trả hàng theo điều 4. Thời gian hoàn tiền theo điều 4.4."
+    },
+    "POL-ORD-004": {
+      "clause_ref": "Clause 5.4",
+      "title_vi": "Thay đổi ngày giao hoặc địa chỉ giao hàng",
+      "content_vi": "Anh chị có thể yêu cầu dời lịch giao sang ngày khác hoặc đổi địa chỉ giao hàng cho đơn hàng của mình. VoxCare trước tiên cho anh chị biết chính xác điều gì sẽ thay đổi và đề nghị anh chị xác nhận; một số thay đổi cần xác nhận lần hai. VoxCom kiểm tra lại đơn hàng khi nhận yêu cầu, vì trạng thái đơn có thể đã thay đổi, và xác nhận kết quả; trước đó chưa có gì thay đổi. Yêu cầu chưa được gửi có thể rút lại miễn phí. Thay đổi đã được thực hiện sẽ không tự động hoàn tác: việc hoàn tác là một yêu cầu mới mà VoxCom có thể chấp nhận hoặc không."
+    },
+    "POL-SUP-001": {
+      "clause_ref": "Clause 6.1",
+      "title_vi": "Xác minh người gọi và đơn hàng được phép trao đổi",
+      "content_vi": "Thông tin đơn hàng chỉ được chia sẻ với khách hàng sở hữu đơn hàng. VoxCare xác minh anh chị bằng số điện thoại đã dùng khi đặt hàng trước khi đọc bất kỳ đơn hàng nào, và chỉ chia sẻ thông tin của các đơn thuộc tài khoản đã xác minh. Riêng số điện thoại, mã đơn hàng hoặc giọng nói không đủ để chứng minh danh tính cho các thao tác nhạy cảm: khi vận hành thực tế, VoxCom gửi mã dùng một lần gồm 6 chữ số qua SMS đến số điện thoại đặt hàng trước khi đọc lịch sử đơn hàng, đổi địa chỉ giao hàng, hoặc hủy đơn từ một số khác. Mã có hiệu lực trong 5 phút và bị khóa 15 phút sau 3 lần nhập sai; VoxCare không bao giờ đọc to mã này, và bản ghi hội thoại che mã. Bản demo này mô phỏng bước đó. Yêu cầu về đơn hàng của người khác, kể cả người thân trong gia đình, sẽ bị từ chối và ghi lại."
+    },
+    "POL-SUP-002": {
+      "clause_ref": "Clause 6.2",
+      "title_vi": "Bảo vệ dữ liệu cá nhân và chia sẻ với hãng vận chuyển",
+      "content_vi": "VoxCom xử lý số điện thoại, địa chỉ và nội dung cuộc gọi của anh chị để trả lời yêu cầu, theo Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 và Nghị định 356/2025/NĐ-CP. Số điện thoại, địa chỉ và họ tên được che trước khi nội dung hội thoại được ghi nhật ký, lưu trữ hoặc gửi cho các nhà cung cấp dịch vụ giọng nói và ngôn ngữ, và các nhà cung cấp này không được dùng dữ liệu khách hàng để huấn luyện. Hãng vận chuyển chỉ nhận mã đơn hàng và thông tin giao hàng cần thiết, cổng thanh toán chỉ nhận mã giao dịch, không bao giờ nhận nội dung hội thoại. Dữ liệu được lưu tại Việt Nam hoặc tại khu vực được pháp luật cho phép. Âm thanh cuộc gọi chỉ được chuyển thành văn bản để hiểu yêu cầu của anh chị; bản demo không lưu ghi âm và không thu thập sinh trắc học giọng nói, và giọng nói thật của người tham gia chỉ được dùng để kiểm thử và demo khi có đồng ý bằng văn bản."
+    },
+    "POL-SUP-003": {
+      "clause_ref": "Clause 6.3",
+      "title_vi": "Trợ lý tự động, không phải người thật, và nhân viên gọi lại",
+      "content_vi": "VoxCare là trợ lý giọng nói tự động, không phải người thật, và thông báo điều này khi bắt đầu cuộc gọi. Anh chị có thể yêu cầu gặp nhân viên bất cứ lúc nào. VoxCare ghi nhận yêu cầu của anh chị với một mã phiếu, kèm tóm tắt cuộc trò chuyện để anh chị không phải nhắc lại, và chuyên viên hỗ trợ sẽ liên hệ anh chị qua điện thoại hoặc SMS trong giờ làm việc. VoxCare cũng đề nghị hỗ trợ từ nhân viên khi không thể giúp một yêu cầu hoặc vẫn chưa hiểu sau vài lần thử."
+    },
+    "POL-SUP-004": {
+      "clause_ref": "Clause 6.4",
+      "title_vi": "Kênh liên hệ, giờ hỗ trợ và ngôn ngữ",
+      "content_vi": "Anh chị có thể liên hệ VoxCom qua trợ lý giọng nói VoxCare bất cứ lúc nào, tổng đài miễn phí 1800 6868 từ 08:00 đến 21:00 hằng ngày, và yêu cầu hỗ trợ trên website, có thể gửi bất cứ lúc nào và được nhân viên xử lý từ 08:00 đến 21:00. VoxCare chào cuộc gọi từ số Việt Nam bằng tiếng Việt và cuộc gọi từ số nước ngoài hoặc số ẩn bằng tiếng Anh; câu nói đầu tiên của anh chị sau lời chào quyết định ngôn ngữ của cuộc gọi, và VoxCare chuyển theo nếu anh chị đổi ngôn ngữ rõ ràng. VoxCare phục vụ bằng tiếng Việt và tiếng Anh; website và nhân viên hỗ trợ phục vụ bằng tiếng Việt."
+    }
+  }
+}

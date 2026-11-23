@@ -22,16 +22,24 @@ import sys
 from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SCENARIOS = "plain,hesitation,echo"
+DEFAULT_SCENARIOS = "plain,hesitation,echo,opening_vi,opening_en"
 
 
 def main() -> int:
     os.environ["VOXCARE_TURN_MODE"] = "baseline"  # wins over .env (loaded with override=False)
     os.environ["VOXCARE_BARGE_IN"] = "off"
+    os.environ["VOXCARE_VOICE_GREETING"] = "off"  # the scenarios script every audio stream themselves
     os.environ["VOXCARE_ASR_PROVIDER"] = "vosk"
     os.environ["VOXCARE_TTS_PROVIDER"] = "piper"
     os.environ.setdefault("VOXCARE_VOSK_MODEL", str(APP_ROOT / "models" / "vosk-model-small-en-us-0.15"))
     os.environ.setdefault("VOXCARE_PIPER_MODEL", str(APP_ROOT / "models" / "en_US-lessac-medium.onnx"))
+    vosk_vi, vieneu = APP_ROOT / "models" / "vosk-model-vn-0.4", APP_ROOT / "models" / "vieneu-v3-nano"
+    if vosk_vi.is_dir() and (vieneu / "voices_v3_nano.json").is_file():  # both languages: the first words decide
+        os.environ.setdefault("VOXCARE_VOSK_MODEL_VI", str(vosk_vi))
+        os.environ.setdefault("VOXCARE_TTS_PROVIDER_VI", "vieneu")
+        os.environ.setdefault("VOXCARE_VIENEU_MODEL_DIR", str(vieneu))
+        os.environ.setdefault("VOXCARE_VIENEU_VOICE", "Truc Ly")
+        os.environ.setdefault("VOXCARE_VIENEU_STEPS", "8")
     sys.path.insert(0, str(APP_ROOT / "src"))
 
     import voxcare.app as api

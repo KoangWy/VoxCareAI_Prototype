@@ -65,7 +65,7 @@ def can_transition(from_status: str, to_status: str, *, reattempts: int = 0) -> 
 
 
 def is_dispatched(status: str) -> bool:
-    """Shipped or later on the delivery path: a cancel gets the OPD-03 line and no state change."""
+    """Shipped or later on the delivery path: a cancel is refused (OPD-03; owner decision 2026-11-20)."""
     return O(status) in {O.SHIPPED, O.OUT_FOR_DELIVERY}
 
 
@@ -146,7 +146,12 @@ def evaluate_voucher(
 # --- return window and after-sales diagnosis (D§8.2.4, D§9.3, guide §14.1) -----------------
 
 RETURN_WINDOW_DAYS = 30
+CHANGE_OF_MIND_DAYS = 15  # clause 4.2: a non-faulty return only within 15 days, unused, with a fee
 DIAGNOSIS_MAX_TURNS = 3
+
+# --- stock labels (policy clause 5.2): the shop and the assistant say the same thing ----------------
+
+LOW_STOCK = 3  # at or below this many units a model reads as "only a few left"; the count itself is never said
 
 
 def within_return_window(delivered_on: date, today: date, *, days: int = RETURN_WINDOW_DAYS) -> bool:
@@ -284,10 +289,11 @@ def mentions_date(text: str) -> bool:
 PRODUCT_CATEGORY_TERMS: dict[ProductCategory, re.Pattern[str]] = {
     ProductCategory.TV_AV: re.compile(r"\b(?:tvs?|televisions?|displays?|soundbars?|speakers?|audio)\b", re.I),
     ProductCategory.REFRIGERATOR: re.compile(r"\b(?:refrigerators?|fridges?|freezers?)\b", re.I),
-    ProductCategory.WASHING_MACHINE: re.compile(r"\b(?:washing\s+machines?|washers?|dryers?|laundry)\b", re.I),
+    ProductCategory.WASHING_MACHINE: re.compile(r"\b(?:washing\s+mach\w*|washers?|dryers?|laundry)\b", re.I),
     ProductCategory.AIR_CONDITIONER: re.compile(r"\b(?:air[\s-]?conditioners?|air[\s-]?con|a/?c|aircon)\b", re.I),
     ProductCategory.KITCHEN: re.compile(
-        r"\b(?:kitchen|microwaves?|ovens?|cookers?|hobs?|stoves?|dishwashers?|blenders?|kettles?|rice\s+cookers?)\b",
+        r"\b(?:kitchen|microwaves?|ovens?|cookers?|hobs?|stoves?|dishwashers?|blenders?|kettles?|rice\s+cookers?|"
+        r"(?:air\s+)?fryers?|induction)\b",
         re.I,
     ),
 }
@@ -313,10 +319,12 @@ def _as_date(value: object) -> date:
 
 __all__ = [
     "ACTION_TRANSITIONS",
+    "CHANGE_OF_MIND_DAYS",
     "DATE_WORDS",
     "DIAGNOSIS_MAX_TURNS",
     "FORBIDDEN_TRANSITIONS",
     "KNOWN_BRANDS",
+    "LOW_STOCK",
     "MAX_CONFIRMATION_STEPS",
     "MAX_DELIVERY_REATTEMPTS",
     "MIN_CONFIRMATION_STEPS",

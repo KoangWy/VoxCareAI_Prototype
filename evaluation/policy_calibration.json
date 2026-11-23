@@ -1,5 +1,5 @@
 {
-  "description": "Labeled policy queries for the G-10 threshold calibration: in-domain paraphrases (expected clause ids) and out-of-domain questions (expected []). Scenario 4 and 5 are the first two rows.",
+  "description": "Labeled policy queries for the G-10 threshold calibration: in-domain paraphrases (expected clause ids) and out-of-domain questions (expected []). Scenario 4 and 5 are the first two rows. Policy v2.0 (docs/policy/VOXCOM_CUSTOMER_POLICY.md) adds rows for the 12 new clauses.",
   "cases": [
     {
       "query": "What is the warranty period for a Samsung refrigerator compressor and can I return it if it has a manufacturing defect?",
@@ -315,6 +315,210 @@
       "query": "Do you have a referral bonus?",
       "category": "ALL",
       "expected": []
+    },
+    {
+      "query": "Which carriers deliver VoxCom orders?",
+      "category": "SHIPPING",
+      "expected": [
+        "POL-SHIP-003"
+      ]
+    },
+    {
+      "query": "What happens if the courier cannot reach me for delivery?",
+      "category": "SHIPPING",
+      "expected": [
+        "POL-SHIP-003"
+      ]
+    },
+    {
+      "query": "How many times will they try to deliver my parcel?",
+      "category": "ALL",
+      "expected": [
+        "POL-SHIP-003"
+      ]
+    },
+    {
+      "query": "The delivery man was rude, how do I report it?",
+      "category": "SHIPPING",
+      "expected": [
+        "POL-SHIP-004"
+      ]
+    },
+    {
+      "query": "What if the packaging is dented when it arrives?",
+      "category": "ALL",
+      "expected": [
+        "POL-SHIP-004",
+        "POL-SHIP-002"
+      ]
+    },
+    {
+      "query": "Can I change my installation appointment after the technician has left?",
+      "category": "INSTALLATION",
+      "expected": [
+        "POL-INST-003"
+      ]
+    },
+    {
+      "query": "Can I choose a specific technician for installation?",
+      "category": "INSTALLATION",
+      "expected": [
+        "POL-INST-003"
+      ]
+    },
+    {
+      "query": "How do I book an installation time slot?",
+      "category": "ALL",
+      "expected": [
+        "POL-INST-003"
+      ]
+    },
+    {
+      "query": "Is my small LG TV serviced at home or do I bring it in?",
+      "category": "WARRANTY",
+      "expected": [
+        "POL-WAR-002"
+      ]
+    },
+    {
+      "query": "How long is the Panasonic warranty, does it depend on where it was made?",
+      "category": "WARRANTY",
+      "expected": [
+        "POL-WAR-003"
+      ]
+    },
+    {
+      "query": "What do I need to request warranty service?",
+      "category": "WARRANTY",
+      "expected": [
+        "POL-WAR-004"
+      ]
+    },
+    {
+      "query": "Does accepting my warranty request mean it will be repaired?",
+      "category": "ALL",
+      "expected": [
+        "POL-WAR-004"
+      ]
+    },
+    {
+      "query": "Who decides if my return is approved?",
+      "category": "RETURNS",
+      "expected": [
+        "POL-RET-003"
+      ]
+    },
+    {
+      "query": "How will I get my money back after a return?",
+      "category": "RETURNS",
+      "expected": [
+        "POL-RET-003"
+      ]
+    },
+    {
+      "query": "When is the RMA ticket created?",
+      "category": "ALL",
+      "expected": [
+        "POL-RET-003"
+      ]
+    },
+    {
+      "query": "Can the assistant place an order for me?",
+      "category": "ORDERS",
+      "expected": [
+        "POL-ORD-001"
+      ]
+    },
+    {
+      "query": "Which payment methods do you accept?",
+      "category": "ALL",
+      "expected": [
+        "POL-ORD-001"
+      ]
+    },
+    {
+      "query": "Is the price you quote the current price?",
+      "category": "ORDERS",
+      "expected": [
+        "POL-ORD-002"
+      ]
+    },
+    {
+      "query": "Does quoting a voucher reserve the discount?",
+      "category": "ORDERS",
+      "expected": [
+        "POL-ORD-002"
+      ]
+    },
+    {
+      "query": "Can I cancel my order after it has been shipped?",
+      "category": "ORDERS",
+      "expected": [
+        "POL-ORD-003"
+      ]
+    },
+    {
+      "query": "Until when can I cancel an order?",
+      "category": "ALL",
+      "expected": [
+        "POL-ORD-003"
+      ]
+    },
+    {
+      "query": "Can a delivery address change be undone after it is done?",
+      "category": "ORDERS",
+      "expected": [
+        "POL-ORD-004"
+      ]
+    },
+    {
+      "query": "How do I change the delivery date of my order?",
+      "category": "ALL",
+      "expected": [
+        "POL-ORD-004"
+      ]
+    },
+    {
+      "query": "Why do you need my phone number before telling me about my order?",
+      "category": "SUPPORT",
+      "expected": [
+        "POL-SUP-001"
+      ]
+    },
+    {
+      "query": "Can you tell me about my wife's order?",
+      "category": "SUPPORT",
+      "expected": [
+        "POL-SUP-001"
+      ]
+    },
+    {
+      "query": "How do you protect my personal data?",
+      "category": "SUPPORT",
+      "expected": [
+        "POL-SUP-002"
+      ]
+    },
+    {
+      "query": "Do you share my information with the delivery company?",
+      "category": "ALL",
+      "expected": [
+        "POL-SUP-002"
+      ]
+    },
+    {
+      "query": "Am I talking to a robot?",
+      "category": "SUPPORT",
+      "expected": [
+        "POL-SUP-003"
+      ]
+    },
+    {
+      "query": "How do I get a real person to call me back?",
+      "category": "SUPPORT",
+      "expected": [
+        "POL-SUP-003"
+      ]
     }
   ]
 }

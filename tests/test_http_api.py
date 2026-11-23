@@ -135,4 +135,10 @@ def test_openrouter_sessions_share_one_judge_client(monkeypatch):
     monkeypatch.setenv("VOXCARE_TURN_MODE", "openrouter")
     first, second = build_turn_controller(), build_turn_controller()
     assert first is not second
-    assert first._judge is second._judge
+    # each session has its own fallback wrapper around the one shared HTTP judge
+    assert first._judge is not second._judge
+    assert first._judge.primary is second._judge.primary
+
+    monkeypatch.setenv("VOXCARE_TURN_FALLBACK", "off")
+    third, fourth = build_turn_controller(), build_turn_controller()
+    assert third._judge is fourth._judge is first._judge.primary

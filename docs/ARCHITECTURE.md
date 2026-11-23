@@ -19,7 +19,7 @@ src/voxcare/
     copy.py            every verbatim spoken line (matrices, handoff, OPD-01…06, writes)
     clock.py           FixedClock (demo anchor 2026-10-14 09:42 +07:00) and SystemClock
     services/          orders, shipment, customer orders, policy, catalog, promotion, handoff, writes; envelope
-    data/policies.json the 9-clause fictional VoxCom policy corpus
+    data/policies.json the fictional VoxCom policy corpus (built from docs/policy/)
 
   storage/
     schema.sql, seed.py    DDL G§4.1 and the G§17 fixtures
@@ -104,7 +104,7 @@ reset / stop
 Two voice-only steps sit on either side of that path, both deterministic:
 
 - **In:** a committed transcript (`source="asr_final"`) passes through `normalize_spoken_order_codes` (`session/tools.py`) before planning. Spelled or misheard codes such as "o r d one zero zero two", "or rd one zero zero two" or "order forty five sixty seven" become `ORD-####`; exactly four digits must follow, so "order two TVs" is untouched. Each rewrite is traced as `SPOKEN_ORDER_CODE_NORMALIZED`. Typed text is never rewritten.
-- **Out:** the `turn` message carries the full grounded `assistant_text` for the screen, while TTS receives `spoken_reply(...)` (`session/speech.py`): the same tool outcomes rendered for listening. Policy answers speak the first sentence of the top-ranked clause verbatim, say how many more clauses apply, and point to the transcript for the full text; ISO and day/month/year dates become "October 15, 2026"; `VND` becomes "dong"; `ORD-1002` is read "O R D one zero zero two"; clause ids and SKU parentheticals are dropped. No fact is added. `text_sent_to_tts` records `spoken_chars`.
+- **Out:** the `turn` message carries the full grounded `assistant_text` for the screen, while TTS receives `spoken_reply(...)` (`session/speech.py`): the same tool outcomes rendered for listening. Policy answers read the same clauses the screen shows, in full and in the call language (trimmed at a sentence only past `POLICY_VOICE_BUDGET_CHARS` = 1300, and then pointing to the transcript); an answer that asks which brand the caller means still speaks one sentence per clause; ISO and day/month/year dates become "October 15, 2026"; `VND` becomes "dong"; `ORD-1002` is read "O R D one zero zero two"; clause ids and SKU parentheticals are dropped. No fact is added. `text_sent_to_tts` records `spoken_chars`.
 
 ## Turn decisions
 

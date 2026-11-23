@@ -35,6 +35,7 @@ class SessionView:
     created_at: str
     verified: bool = True
     fixture: bool = False
+    greeting: str = ""  # the opening line (report §4.1.4: the assistant says it is automated)
 
 
 @dataclass(frozen=True)

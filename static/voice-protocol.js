@@ -4,7 +4,7 @@
 // and the handler provably never throws on unknown types.
 //
 // Server message types (docs/VOICE_PROTOCOL.md §1, src/voxcare/voice/protocol.py):
-//   session, voice_started, transcript_partial, transcript_final,
+//   session, voice_started, language_detected, transcript_partial, transcript_final,
 //   turn_control, recovery_required, turn, audio_chunk,
 //   audio_start, audio_end, interrupt, retry_ready,
 //   handoff_request_recorded, provider_unavailable,
@@ -26,6 +26,7 @@ export const PROTOCOL_VERSION = 2;
 export const HANDLER_OWNER = Object.freeze({
   session: 'reducer',
   voice_started: 'app',
+  language_detected: 'app',
   transcript_partial: 'app',
   transcript_final: 'app',
   turn_control: 'reducer',
@@ -97,7 +98,12 @@ export function reduceMessage(state, message) {
         // The old turn_deadline message is dead; the deadline now arrives here.
         effects.push({ kind: 'deadline-armed', holdDeadlineMs: message.hold_deadline_ms });
       }
-      if (message.state === 'DEGRADED') effects.push({ kind: 'show-error', message: `Turn handling is degraded (${message.reason}). Your transcript is preserved; choose an explicit recovery action when ready.` });
+      if (message.state === 'DEGRADED') effects.push({ kind: 'show-error', message: `Turn handling is degraded (${message.reason}). Your transcript is preserved: it is sent after a few seconds of silence, or choose a recovery action.` });
+      if (message.state === 'COMMIT' && state.actionsVisible) {
+        // A degraded turn finished on silence: the recovery choices are moot.
+        state.actionsVisible = false;
+        effects.push({ kind: 'hide-actions' });
+      }
       break;
     case 'recovery_required':
       state.currentHoldEpisodeId = message.hold_episode_id || state.currentHoldEpisodeId;

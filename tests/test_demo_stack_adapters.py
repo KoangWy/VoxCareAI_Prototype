@@ -252,6 +252,56 @@ class PiperTests(unittest.IsolatedAsyncioTestCase):
             async for _chunk in tts.stream("   "):
                 pass
 
+    async def test_speaker_and_pace_reach_the_voice(self):
+        from unittest.mock import patch
+
+        from voxcare.providers import tts as tts_module
+
+        configs = []
+
+        class FakeVoice:
+            def synthesize(self, sentence, syn_config=None):
+                configs.append(syn_config)
+                yield SimpleNamespace(audio_int16_bytes=b"\x00\x01" * 160)
+
+        tts_module._load_piper_voice.cache_clear()
+        with patch.object(tts_module, "_load_piper_voice", return_value=FakeVoice()):
+            plain = PiperTTS(model_path="voice.onnx", voice_sample_rate=16_000)
+            [chunk async for chunk in plain.stream("One.")]
+            chosen = PiperTTS(model_path="voice.onnx", voice_sample_rate=16_000, speaker_id=4, length_scale=0.85)
+            [chunk async for chunk in chosen.stream("Two.")]
+        self.assertIsNone(configs[0], "a single-speaker voice keeps Piper's own defaults")
+        self.assertEqual((configs[1].speaker_id, configs[1].length_scale), (4, 0.85))
+
+    def test_from_env_picks_the_vietnamese_speaker_and_rejects_one_the_voice_lacks(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            model = Path(folder) / "vi_voice.onnx"
+            model.write_bytes(b"onnx")
+            Path(f"{model}.json").write_text(json.dumps({"num_speakers": 5}), encoding="utf-8")
+            env = {
+                "VOXCARE_PIPER_MODEL_VI": str(model),
+                "VOXCARE_PIPER_SPEAKER_VI": "4",
+                "VOXCARE_PIPER_LENGTH_SCALE_VI": "0.85",
+            }
+            with (
+                patch.dict("os.environ", env, clear=False),
+                patch.object(importlib.util, "find_spec", return_value=object()),
+            ):
+                tts = PiperTTS.from_env("vi-VN")
+                self.assertEqual((tts.speaker_id, tts.length_scale), (4, 0.85))
+            with (
+                patch.dict("os.environ", {**env, "VOXCARE_PIPER_SPEAKER_VI": "5"}, clear=False),
+                patch.object(importlib.util, "find_spec", return_value=object()),
+            ):
+                with self.assertRaises(ProviderUnavailable) as invalid:
+                    PiperTTS.from_env("vi-VN")
+                self.assertEqual(invalid.exception.code, "PIPER_SPEAKER_INVALID")
+
     def test_from_env_reports_missing_model(self):
         from unittest.mock import patch
 
@@ -535,6 +585,7 @@ class AnthropicParallelToolUseTests(unittest.IsolatedAsyncioTestCase):
             [call.name for call in calls], ["lookup_order_details", "track_shipment_status", "list_customer_orders"]
         )
         self.assertGreaterEqual(sent["max_tokens"], 1024)  # 250 cut multi-tool plans inside the JSON arguments
+        self.assertEqual(sent["thinking"], {"type": "disabled"})
 
     async def test_text_and_a_cut_output_are_kept_as_the_plan_note(self):
         from types import SimpleNamespace
@@ -566,3 +617,80 @@ class AnthropicParallelToolUseTests(unittest.IsolatedAsyncioTestCase):
         calls = await adapter.plan_turn(user_text="Compare the TVs", history=(), available_tools=[])
         self.assertEqual([call.name for call in calls], ["compare_products"])
         self.assertEqual(calls.note, "Let me check that. [output cut at the token limit]")
+
+
+class ComposeReplyTests(unittest.IsolatedAsyncioTestCase):
+    """Natural wording: one plain completion, no tools, through whichever model is active."""
+
+    async def test_anthropic_compose_sends_no_tools_and_joins_text(self):
+        from types import SimpleNamespace
+
+        from voxcare.providers.base import COMPOSE_PROMPT, compose_messages
+        from voxcare.providers.llm import AnthropicMessagesAdapter
+
+        sent = {}
+
+        class _Messages:
+            async def create(self, **payload):
+                sent.update(payload)
+                return SimpleNamespace(content=[SimpleNamespace(type="text", text="Clause 3.1 gives 24 months.")])
+
+        adapter = AnthropicMessagesAdapter(api_key="test-key", model="claude-haiku-5-5")
+        adapter.client = SimpleNamespace(messages=_Messages())
+        messages = compose_messages("call me on 0900 000 001", [], '[{"tool": "x"}]', "DRAFT LINE")
+        text = await adapter.compose_reply(system=COMPOSE_PROMPT, messages=messages)
+
+        self.assertEqual(text, "Clause 3.1 gives 24 months.")
+        self.assertNotIn("tools", sent)
+        self.assertEqual(sent["system"], COMPOSE_PROMPT)
+        self.assertIn("DRAFT: DRAFT LINE", sent["messages"][-1]["content"])
+        self.assertNotIn("0900 000 001", sent["messages"][-1]["content"])  # masked before it leaves
+        # thinking ate the whole budget and left no text (log 2026-11-14: stop_reason max_tokens, only thinking)
+        self.assertEqual(sent["thinking"], {"type": "disabled"})
+
+    async def test_a_model_that_rejects_the_thinking_switch_is_asked_again_without_it(self):
+        from types import SimpleNamespace
+
+        import httpx
+        from anthropic import BadRequestError
+
+        from voxcare.providers.llm import AnthropicMessagesAdapter
+
+        calls: list[dict] = []
+
+        class _Messages:
+            async def create(self, **payload):
+                calls.append(payload)
+                if "thinking" in payload:
+                    request = httpx.Request("POST", "https://api.example/v1/messages")
+                    raise BadRequestError(
+                        "thinking: Extra inputs are not permitted",
+                        response=httpx.Response(400, request=request),
+                        body=None,
+                    )
+                return SimpleNamespace(content=[SimpleNamespace(type="text", text="Hello there.")])
+
+        adapter = AnthropicMessagesAdapter(api_key="test-key", model="claude-haiku-5-5")
+        adapter.client = SimpleNamespace(messages=_Messages())
+        self.assertEqual(
+            await adapter.compose_reply(system="s", messages=[{"role": "user", "content": "hi"}]), "Hello there."
+        )
+        self.assertEqual(
+            await adapter.compose_reply(system="s", messages=[{"role": "user", "content": "hi"}]), "Hello there."
+        )
+        self.assertEqual(["thinking" in call for call in calls], [True, False, False])  # dropped for good
+
+    async def test_cascade_words_with_the_active_model(self):
+        from voxcare.providers.llm import CascadeDialogueProvider
+
+        class _Model:
+            def __init__(self, label):
+                self.label = label
+
+            async def compose_reply(self, *, system, messages):
+                return self.label
+
+        cascade = CascadeDialogueProvider(_Model("primary"), _Model("fallback"))
+        self.assertEqual(await cascade.compose_reply(system="s", messages=[]), "primary")
+        cascade._fallback_active = True
+        self.assertEqual(await cascade.compose_reply(system="s", messages=[]), "fallback")

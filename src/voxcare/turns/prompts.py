@@ -238,7 +238,7 @@ def state_from_turn(turn: TurnInput) -> dict[str, Any]:
     if turn.stable_word_ratio is not None:
         state["stable_word_ratio"] = min(1.0, max(0.0, turn.stable_word_ratio))
     trajectory = [
-        {"text": str(item.get("text", "")), "ms_ago": int(item.get("ms_ago", 0))}
+        {"text": mask_pii(str(item.get("text", ""))), "ms_ago": int(item.get("ms_ago", 0))}
         for item in turn.transcript_trajectory
         if str(item.get("text", "")).strip() and str(item.get("text", "")).strip() != turn.transcript.strip()
     ]

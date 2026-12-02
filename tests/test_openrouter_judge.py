@@ -81,6 +81,46 @@ class OpenRouterAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(judgment.output_tokens, 2)
         self.assertIsNotNone(judgment.latency_ms)
 
+    async def test_transcript_trajectory_is_masked_before_http_post(self):
+        captured = {}
+
+        def handler(request):
+            captured["payload"] = json.loads(request.content)
+            return httpx.Response(
+                200,
+                json={
+                    "model": "inception/mercury-decide-20260930",
+                    "answers": {
+                        "turn_complete": {"type": "noul", "noul": 0.84},
+                        "holding_floor": {"type": "noul", "noul": 0.08},
+                        "addressed_to_agent": {"type": "noul", "noul": 0.93},
+                    },
+                    "usage": {"input_tokens": 100, "output_tokens": 2},
+                },
+            )
+
+        turn = TurnInput(
+            session_id="session-1",
+            turn_epoch=4,
+            transcript="Track ORD-1002 please",
+            transcript_trajectory=(
+                {"text": "Deliver to 42 Nguyen Trai Street and call +1 (415) 555-0134", "ms_ago": 800},
+                {"text": "Email person@example.com about ORD-1002", "ms_ago": 300},
+            ),
+            silence_ms=650,
+            asr_final=True,
+            stable_word_ratio=1.0,
+            local_vad_quiet=True,
+        )
+        judge = OpenRouterDecisionsJudge(transport=httpx.MockTransport(handler), timeout_ms=1500)
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-test-key"}):
+            await judge(turn)
+
+        serialized = json.dumps(captured["payload"]["state"])
+        for secret in ("42 Nguyen Trai Street", "415", "person@example.com"):
+            self.assertNotIn(secret, serialized)
+        self.assertIn("ORD-1002", serialized)
+
     async def test_http_error_status_becomes_provider_error_without_body_details(self):
         def handler(request):
             return httpx.Response(400, json={"error": "bad request: transcript would be echoed here"})

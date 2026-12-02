@@ -125,6 +125,67 @@ class JevAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Web. Actually", instructions)
         self.assertIn("assistant_current_speech", calls["state"])
 
+    async def test_transcript_trajectory_is_masked_before_leaving_process(self):
+        captured = {}
+
+        class FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return False
+
+            async def system_one(self, *, state, questions, timeout, retry):
+                captured["state"] = state
+                return SimpleNamespace(
+                    answers={
+                        "turn_complete": SimpleNamespace(noul=0.84),
+                        "holding_floor": SimpleNamespace(noul=0.08),
+                        "addressed_to_agent": SimpleNamespace(noul=0.93),
+                    },
+                    model="jev-test",
+                    usage=SimpleNamespace(input_tokens=31, output_tokens=8),
+                )
+
+        sdk = types.ModuleType("typesafe_sdk")
+        sdk.AsyncTypeSafeClient = FakeAsyncClient
+        sdk.Noul = FakeNoul
+        sdk.NoulCriteria = FakeNoulCriteria
+        sdk.RetryPolicy = FakeRetryPolicy
+        turn = TurnInput(
+            session_id="session-1",
+            turn_epoch=4,
+            transcript="Track ORD-1002 please",
+            transcript_trajectory=(
+                {"text": "My name is Linh Tran, call +84909012345", "ms_ago": 900},
+                {"text": "email private@example.org card 4111 1111 1111 1111 for ORD-1002", "ms_ago": 450},
+                {"text": "Track ORD-1002 please", "ms_ago": 50},
+            ),
+            silence_ms=650,
+            asr_final=True,
+            stable_word_ratio=1.0,
+            local_vad_quiet=True,
+        )
+        with (
+            patch.dict(os.environ, {"TYPESAFE_API_KEY": "dummy-test-value"}),
+            patch.dict(sys.modules, {"typesafe_sdk": sdk}),
+        ):
+            await TypeSafeJevJudge(timeout_ms=150)(turn)
+
+        trajectory = captured["state"]["transcript_trajectory"]
+        self.assertEqual(len(trajectory), 2)
+        self.assertEqual(trajectory[0]["text"], "My name is [REDACTED], call [REDACTED_PHONE]")
+        self.assertEqual(
+            trajectory[1]["text"],
+            "email [REDACTED_EMAIL] card [REDACTED_NUMBER] for ORD-1002",
+        )
+        serialized = str(captured["state"])
+        for secret in ("Linh Tran", "0909012345", "private@example.org", "4111 1111 1111 1111"):
+            self.assertNotIn(secret, serialized)
+
     async def test_invalid_judgment_is_rejected_without_echoing_response(self):
         class FakeAsyncClient:
             def __init__(self, **kwargs):
